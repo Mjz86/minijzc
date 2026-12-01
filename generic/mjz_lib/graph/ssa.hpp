@@ -207,7 +207,7 @@ rename_ssa(uintlen_t var_count, uintlen_t site_count, const Rid &idom_of_block,
       for (uintlen_t v : phi_rows[b]) {
         ret.phi_block.push_back(b);
         ret.phi_var.push_back(v);
-        ret.phi_def_site.push_back(site_count + ord);
+        ret.phi_def_site.push_back(site_count + ord++);
         ret.phi_entry_begin.push_back(ent);
         ent += uintlen_t(std::ranges::size(pred_rows[b]));
       }
