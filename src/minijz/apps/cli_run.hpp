@@ -28,20 +28,9 @@ RunOut compile_report(Program &P, const Cli &C, const std::string &src,
     return {};
   }
   if (!brief && !C.quiet) {
-    OptStats os = sum_ostats(P);
-    size_t ssa_i = 0, opt_i = 0, dst_i = 0;
-    uint32_t phis = 0, de_c = 0, dz_c = 0, dse = 0, dcy = 0, dfu = 0;
-    for (const FnUnit &U : P.fns) {
-      ssa_i += U.ssa.code.size();
-      opt_i += U.opt.code.size();
-      dst_i += U.destroyed.code.size();
-      phis += U.sstats.phis;
-      de_c += U.dstats.edges_split;
-      dz_c += U.dstats.copies;
-      dse += U.dstats.self_copies;
-      dcy += U.dstats.cycles_broken;
-      dfu += U.dstats.fused;
-    }
+    // the shared fold (the round-twelve dedup wave: the 14-line twin
+    // lived here and in run_demos verbatim)
+    const ProgTotals T = sum_prog_totals(P);
     print_pre_main_analysis(P);
     std::printf(
         "  fns: %zu | ssa: %zu instrs, %u phis | opt: %zu | destroyed: %zu\n"
@@ -56,25 +45,30 @@ RunOut compile_report(Program &P, const Cli &C, const std::string &src,
         "TAILDUP %u | ROTATE %u\n"
         "  destroy: split-edges %u | copies %u | self %u | cycles %u | "
         "copy-fused %u\n",
-        P.fns.size(), ssa_i, (unsigned)phis, opt_i, dst_i, (unsigned)os.iters,
-        (unsigned)os.folds, (unsigned)os.copies, (unsigned)os.copyprops,
-        (unsigned)os.cses, (unsigned)os.canon_swaps, (unsigned)os.canon_cmps,
-        (unsigned)os.brs_folded, (unsigned)os.cbr_same, (unsigned)os.cbr_reconv,
-        (unsigned)os.blocks_gone, (unsigned)os.splices, (unsigned)os.phi_degens,
-        (unsigned)os.dce, (unsigned)os.hoisted, (unsigned)os.inlines,
-        (unsigned)os.unrolls, (unsigned)os.reassocs, (unsigned)os.reassoc_gone,
-        (unsigned)os.lcf_loops, (unsigned)os.lcf_sims, (unsigned)os.lcf_gensims,
-        (unsigned)os.lcf_rt, (unsigned)os.divmagics, (unsigned)os.notcombs,
-        (unsigned)os.traps_killed, (unsigned)os.mem2reg_lifts,
-        (unsigned)os.mem2reg_dses, (unsigned)os.dse_overwrites,
-        (unsigned)os.dse_sames, (unsigned)os.scctco, (unsigned)os.scctco_folds,
-        (unsigned)os.sccp_consts, (unsigned)os.sccp_brs, (unsigned)os.ld_fwds,
-        (unsigned)os.ld_cses, (unsigned)os.rangecmps, (unsigned)os.cmpfacts,
-        (unsigned)os.callcses, (unsigned)os.deadargs, (unsigned)os.fnspecs,
-        (unsigned)os.icf, (unsigned)os.jthreads, (unsigned)os.argpromos,
-        (unsigned)os.gvns, (unsigned)os.unswitches, (unsigned)os.lsimps,
-        (unsigned)os.taildups, (unsigned)os.rotations, (unsigned)de_c,
-        (unsigned)dz_c, (unsigned)dse, (unsigned)dcy, (unsigned)dfu);
+        P.fns.size(), T.ssa_i, (unsigned)T.phis, T.opt_i, T.dst_i,
+        (unsigned)T.os.iters, (unsigned)T.os.folds, (unsigned)T.os.copies,
+        (unsigned)T.os.copyprops, (unsigned)T.os.cses,
+        (unsigned)T.os.canon_swaps, (unsigned)T.os.canon_cmps,
+        (unsigned)T.os.brs_folded, (unsigned)T.os.cbr_same,
+        (unsigned)T.os.cbr_reconv, (unsigned)T.os.blocks_gone,
+        (unsigned)T.os.splices, (unsigned)T.os.phi_degens, (unsigned)T.os.dce,
+        (unsigned)T.os.hoisted, (unsigned)T.os.inlines, (unsigned)T.os.unrolls,
+        (unsigned)T.os.reassocs, (unsigned)T.os.reassoc_gone,
+        (unsigned)T.os.lcf_loops, (unsigned)T.os.lcf_sims,
+        (unsigned)T.os.lcf_gensims, (unsigned)T.os.lcf_rt,
+        (unsigned)T.os.divmagics, (unsigned)T.os.notcombs,
+        (unsigned)T.os.traps_killed, (unsigned)T.os.mem2reg_lifts,
+        (unsigned)T.os.mem2reg_dses, (unsigned)T.os.dse_overwrites,
+        (unsigned)T.os.dse_sames, (unsigned)T.os.scctco,
+        (unsigned)T.os.scctco_folds, (unsigned)T.os.sccp_consts,
+        (unsigned)T.os.sccp_brs, (unsigned)T.os.ld_fwds, (unsigned)T.os.ld_cses,
+        (unsigned)T.os.rangecmps, (unsigned)T.os.cmpfacts,
+        (unsigned)T.os.callcses, (unsigned)T.os.deadargs,
+        (unsigned)T.os.fnspecs, (unsigned)T.os.icf, (unsigned)T.os.jthreads,
+        (unsigned)T.os.argpromos, (unsigned)T.os.gvns,
+        (unsigned)T.os.unswitches, (unsigned)T.os.lsimps,
+        (unsigned)T.os.taildups, (unsigned)T.os.rotations, (unsigned)T.de_c,
+        (unsigned)T.dz_c, (unsigned)T.dse, (unsigned)T.dcy, (unsigned)T.dfu);
   }
   if (C.reg_audit) {
     // the register-allocation audit (--reg-audit): the SAME RaPlan

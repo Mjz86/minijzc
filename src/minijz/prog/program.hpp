@@ -43,6 +43,26 @@ struct Program {
   uint32_t errpos{};
 };
 
+// the report totals the two report sites (compile_report, run_demos)
+// fold identically (the round-twelve dedup wave: the fold was a verbatim
+// twin at both call sites) — sum_ostats plus the ssa/opt/destroyed
+// instr counts and the ssa/destroy stats the reports print. LIGHT by
+// design and deliberately ABOVE the compile_impl include: in the
+// header-only build program.hpp -> compile_impl.hpp -> printers.hpp ->
+// printers_impl.hpp circles BACK here mid-parse, so every name
+// printers_impl.hpp needs (ProgTotals included) must already exist.
+struct ProgTotals {
+  OptStats os{};                          // the summed pass stats
+  size_t ssa_i = 0, opt_i = 0, dst_i = 0; // instrs per view
+  uint32_t phis = 0, de_c = 0, dz_c = 0;  // ssa phis, destroy stats
+  uint32_t dse = 0, dcy = 0, dfu = 0;
+};
+#ifdef MJZ_MULTI_CPP
+ProgTotals sum_prog_totals(const Program &P); // tu/runners.cpp (ditto)
+#else
+constexpr ProgTotals sum_prog_totals(const Program &P); // body: ditto
+#endif
+
 // the composite pipeline entry (defined in compile_impl.hpp; see above)
 #ifdef MJZ_MULTI_CPP
 Program compile(std::string_view src, PassCfg cfg = {}); // tu/prog.cpp

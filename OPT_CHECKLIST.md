@@ -122,7 +122,46 @@ lcf_impl.hpp (ckpt 24), unroll_impl.hpp (ckpt 25).
       538, kernel fuzz 30000 all 60 components 0 fails, e2e fuzz
       800, stress ALL PASS, bugrepros 10/10)
 
-## Queue (priority = biggest first; sizes re-measured 2026-11-18)
+- [x] opt/interprocedural/argpromo.hpp — opt_argpromo 415 lines ->
+      51-line driver + argpromo_impl.hpp (round twelve, ckpt 36): the
+      support layer carries the budgets (ARG_BODY_CAP/ARG_ELEMS_CAP/
+      ARG_GROWTH_CAP + ARG_EL_NAMES), ApRW (the pending call-site
+      rewrite), ApCtx (the pass context; no id fields — growth counts
+      from 0 and the vectors start empty, so the UsCtx NONE-default
+      landmine cannot fire), and the phases in the monolith's exact
+      order -- ap_resolve_len (the copy-chain resolution to a
+      constant-length Alloc), ap_callee_ok (the gates + arity +
+      no-calls + no-param-redefinition), ap_fresh_table (defiG + the
+      greatest fixpoint), ap_param_indices (the constant-index set
+      S), ap_fresh_uses_ok, ap_sort_indices (the original's insertion
+      sort, verbatim), ap_resolve_sites (the per-caller defmaps +
+      the len > max(S) gate), ap_build_clone (the growth gate, the
+      mp permutation, the names, the Load->Copy body rewrite,
+      remap_stk_arrays, the fns push + the rws fill), ap_decide (the
+      p-loop: ONE parameter per fn; a growth-gate miss falls through
+      to the NEXT parameter), ap_apply_rewrites (the f-asc/i-desc
+      materialization of 2k [Const; nt Load] pairs in the
+      audit-observable new_anon_vreg order + the call reshape and
+      retarget). argpromo.hpp: 415 -> 106 lines; the def_const
+      forwarding lambda died in the split (direct ipa_def_const
+      calls). THE LANDMINE the first draft hit (caught by the
+      header-order gate, NOT by the 146-run parity — the multi-TU
+      build never walks this path): in the header-only build
+      program.hpp -> compile_impl.hpp -> printers.hpp ->
+      printers_impl.hpp circles BACK into the still-incomplete
+      program.hpp, so every name printers_impl.hpp needs must be
+      declared ABOVE the compile_impl include — ProgTotals (the
+      round's dedup, see below) initially sat below it and broke
+      every standalone-header compile. Fixed (moved above; the
+      contract comment documents the circle). (verified: 146-run
+      parity byte-identical, fuzz windows 1-300 + 20000-20300
+      identical modulo timing, audit table identical, selftest 208,
+      units 6482, headers 125/125 + umbrella, includes 561/561,
+      kernel fuzz 30000 all 60 components 0 fails, e2e fuzz 800,
+      stress ALL PASS, bugrepros 10/10, cx check 1 compiled, format
+      clean tree-wide on clang-format 16.0.6)
+
+## Queue (priority = biggest first; sizes re-measured 2026-11-22)
 
 NOTE (ckpt 31, 2026-11-17): the scctco_member and scctco_fold queue
 entries are DONE (round nine, moved to the done list above). The
@@ -135,11 +174,21 @@ files for inline twins of code that already exists
 (scripts/../dup_scan.py pattern or the mjz_lib kernel inventory) and
 reuse FIRST.
 
-- [ ] opt/interprocedural/argpromo.hpp — ~415 lines (the ipa_sites /
-      remap wave already removed ~70 lines of twins)
-- [ ] opt/loop/unswitch_shape.hpp — 433-line file (shared shape
-      matcher + clone machinery, all three unswitch paths call it;
-      check function sizes when reached)
+- [ ] opt/loop/unswitch_shape.hpp — 433-line file (re-measured
+      2026-11-22: unchanged; the biggest functions are
+      compound_shape_of (~160 lines, 119-280) and emit_loop_clone +
+      the clone machinery; all three unswitch paths call it; check
+      function sizes when reached)
+
+NOTE (ckpt 36, 2026-11-22): argpromo is DONE (round twelve, moved
+      to the done list above). The round's dedup pass also lifted the
+      cli_run/demo report fold (ProgTotals + sum_prog_totals in
+      program.hpp/printers_impl.hpp — the scan hit list and the
+      accepted/rejected ledger are in CONTINUE.md). The opt/ tree's
+      *_impl.hpp files are support layers, not monoliths; the queue
+      tracks oversized FUNCTIONS — the remaining >700-line targets
+      are below (back/emit_x64_impl 705, back/emit_c_impl 696,
+      apps/fuzz_gen 909).
 
 NOTE (branch generic-ssa, 2026-11-14): the SSA-construction core that
 mem2reg shares with ssa_construct was extracted into the generic

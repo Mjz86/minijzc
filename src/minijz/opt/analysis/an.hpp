@@ -10,8 +10,7 @@
 //   frontiers. ssa_construct() then builds SSA from the def sets.
 //
 // DATA STRUCTURES (An fields and what each answers):
-//   adjs/prs     adjacency lists (succ / pred per block)
-//   fs/fp        the same as mjz_lib CSR forests (row access)
+//   fs/fp        the CFG as one CSR pair, one big array each (row access)
 //   idom[b]      b's immediate (unique) dominator
 //   dom_tree     children rows of the dominator tree (b's range())
 //   ib/ie        DFS interval of b: d dominates s iff
@@ -74,7 +73,8 @@
 // 7. analysis driver — all the graph math comes from mjz::graph_ns
 // ============================================================================
 struct An {
-  std::vector<std::vector<ulen>> adjs{}, prs{};
+  // the CFG as one CSR pair, one big array each (round thirteen: the
+  // nb little adjacency vectors died with the count-fill build below)
   gns::basic_forest_t<V, std::vector<ulen>> fs{}, fp{};
   std::vector<ulen> idom{}, ib{}, ie{};
   gns::basic_forest_t<V, std::vector<ulen>> dom_tree{};
@@ -95,19 +95,33 @@ struct An {
 constexpr An analyze(const Fn &fn) {
   An A{};
   A.n = fn.nblocks();
-  A.adjs.assign(A.n, {});
-  A.prs.assign(A.n, {});
-  for (uint32_t b = 0; b < A.n; ++b) {
-    if (fn.succ0(b) != NONE)
-      A.adjs[b].push_back(fn.succ0(b));
-    if (fn.succ1(b) != NONE)
-      A.adjs[b].push_back(fn.succ1(b));
-    for (uint32_t p : fn.preds[b])
-      A.prs[b].push_back(p);
+  // -- the successor CSR, ONE BIG ARRAY (the count-fill discipline:
+  // count fn's two succ slots per block, prefix, fill in the same
+  // succ0-then-succ1 walk order make_basic_forest's rows had -- the
+  // 2n little adjacency vectors die, and the predecessor CSR is the
+  // kernel's own inverse of fs, never a second gather). Layout is
+  // make_basic_forest's exactly: nodes_index[b] = row b's begin --
+  // byte-identical output by construction.
+  {
+    std::vector<uintlen_t> end(A.n + 1, 0);
+    for (uint32_t b = 0; b < A.n; ++b)
+      end[b + 1] = end[b] + uintlen_t(fn.succ0(b) != NONE) +
+                   uintlen_t(fn.succ1(b) != NONE);
+    A.fs.edges.assign(end[A.n], 0);
+    A.fs.nodes_index.assign(A.n, 0);
+    for (uint32_t b = 0; b < A.n; ++b) {
+      A.fs.nodes_index[b] = end[b];
+      uint32_t e = (uint32_t)end[b];
+      if (fn.succ0(b) != NONE)
+        A.fs.edges[e++] = fn.succ0(b);
+      if (fn.succ1(b) != NONE)
+        A.fs.edges[e++] = fn.succ1(b);
+    }
   }
   // -- everything below is mjz_lib doing the heavy lifting --
-  A.fs = gns::make_basic_forest<V>(A.adjs);     // CSR successor graph
-  A.fp = gns::make_basic_inv_forest<V>(A.adjs); // CSR predecessor graph
+  A.fp = A.fs.make_inv(A.n); // CSR predecessor graph (the same
+                             // make_basic_inv_forest call the old
+                             // adjs gather fed, on the same rows)
   A.idom =
       gns::calculate_dominators_from_entry<V>(0, A.fs, A.fp); // Lengauer–Tarjan
   A.dom_tree = gns::make_dominator_forest_given_dominators<V>(A.idom);
@@ -160,7 +174,10 @@ constexpr bool ssa_construct(Fn &fn, const An &A, SsaStats &st) {
   // The pred rows must be POSITIONAL (fn.preds' ascending order): a phi
   // record's entry index is its edge identity, so the rows the kernel
   // sees have to be the same rows the lowering indexes into.
-  const auto pred_rows = gns::make_basic_forest<V>(A.prs);
+  const gns::treversal_result_t<V> pred_rows =
+      gns::make_basic_forest<V>(fn.preds); // POSITIONAL, fn.preds' own
+  // rows verbatim (the phi entries' edge identity) -- the nb little
+  // copy vectors A.prs once held died with it (round thirteen)
   const gns::treversal_result_t<V> placement =
       ssa_ns::calculate_phi_placements<V>(A.df, pred_rows, defs);
   auto placement_rows = placement.range();
@@ -203,15 +220,19 @@ constexpr bool ssa_construct(Fn &fn, const An &A, SsaStats &st) {
   // replay and the apply re-derive them from the same code by the same
   // rule (use/def events only advance the counter when emitted).
   const uint32_t nparams = fn.nparams;
-  std::vector<std::vector<ssa_ns::ssa_event_t>> evs(nb);
+  // ONE flat arena instead of nb little streams (round thirteen's
+  // flat_rows_t; the gather order -- and therefore every site id -- is
+  // byte-identical, only the storage changed)
+  flat_rows_t<ssa_ns::ssa_event_t> evs_store{};
   std::vector<uint32_t> site_begin(nb, 0); // first site of block b's events
   uint32_t n_sites = nparams;
   {
     uint32_t site = nparams;
     for (uint32_t b = 0; b < nb; ++b) {
-      if (b == 0) // the entry defs: params, sites [0, nparams)
+      evs_store.begin_row(); // block b's row begins here (may be empty)
+      if (b == 0)            // the entry defs: params, sites [0, nparams)
         for (uint32_t v = 0; v < nparams; ++v)
-          evs[0].push_back({.kind = ssa_ns::ssa_def_v, .var = v, .site = v});
+          evs_store.push({.kind = ssa_ns::ssa_def_v, .var = v, .site = v});
       site_begin[b] = site;
       for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
         const Instr &I = fn.code[i];
@@ -219,8 +240,7 @@ constexpr bool ssa_construct(Fn &fn, const An &A, SsaStats &st) {
           continue;
         auto use = [&](uint32_t v) {
           if (v != NONE && v < fn.nvars) {
-            evs[b].push_back(
-                {.kind = ssa_ns::ssa_use_v, .var = v, .site = site});
+            evs_store.push({.kind = ssa_ns::ssa_use_v, .var = v, .site = site});
             ++site;
           }
         };
@@ -230,7 +250,7 @@ constexpr bool ssa_construct(Fn &fn, const An &A, SsaStats &st) {
         for (uint32_t av : I.args)
           use(av);
         if (I.dst != NONE) {
-          evs[b].push_back(
+          evs_store.push(
               {.kind = ssa_ns::ssa_def_v, .var = I.dst, .site = site});
           ++site;
         }
@@ -238,8 +258,15 @@ constexpr bool ssa_construct(Fn &fn, const An &A, SsaStats &st) {
     }
     n_sites = site;
   }
-  const ssa_ns::ssa_renaming_t<V> R = ssa_ns::rename_ssa<V>(
-      fn.nvars, n_sites, A.dom_tree, A.fs, pred_rows, placement, evs);
+  const auto evs = evs_store.rows(); // the spans over the one arena
+  // rename over the FLAT idom (the kernel derives its child rows and
+  // finds its roots there -- idom-self is the entry mark; round
+  // fourteen: no single-entry-at-0 assumption rides in the kernel),
+  // and derives its OWN positional pred rows from the succ forest
+  // (the fn.preds discipline, by construction -- round fifteen: the
+  // parameter and the consistency demand died with the derivation)
+  const ssa_ns::ssa_renaming_t<V> R =
+      ssa_ns::rename_ssa<V>(fn.nvars, n_sites, A.idom, A.fs, placement, evs);
   // use before def: the old walk bailed at an empty version stack in a
   // VISITED block; the same condition, scanned as a table (unreachable
   // blocks were never walked and keep their raw pre-SSA ids -- unreach
@@ -286,8 +313,9 @@ constexpr bool ssa_construct(Fn &fn, const An &A, SsaStats &st) {
   // enumeration), lower phi records into the 2-slot Phi instrs. The IR's
   // phis carry TWO (arg, pred) slots; a record entry at position i lands
   // in slot 0 (a/t) when i == 0, else slot 1 (b2/f) -- for the <= 2 pred
-  // blocks pred_norm guarantees this is a bijection, and the rule also
-  // reproduces the old last-match seeding verbatim on any arity.
+  // blocks pred_norm guarantees this is a bijection, and a
+  // duplicate-pred row now fills BOTH arms (the edge bijection seeds
+  // every dup slot; the old last-match search left a/t unseeded).
   for (ulen bb : R.visit_order) {
     const uint32_t b = (uint32_t)bb;
     uint32_t pi = 0;

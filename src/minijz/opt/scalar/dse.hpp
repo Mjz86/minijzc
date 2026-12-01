@@ -86,10 +86,14 @@ constexpr bool opt_dse(Fn &fn, const An &A, OptStats &os) {
       alloc_len[AI.single[I.dst]] = kv[I.a];
   // ---- the event rows (the window policy) + the ordinal pairing ---------
   const uint32_t nb = fn.nblocks();
-  std::vector<std::vector<opt_ns::dse_event_t>> evs(nb);
+  // ONE flat arena instead of nb little rows (round thirteen's
+  // flat_rows_t; the walk order -- and every event ordinal -- is
+  // byte-identical, only the storage changed)
+  flat_rows_t<opt_ns::dse_event_t> evs_store{};
   std::vector<uint32_t> ev_at{}; // event ordinal -> instr index (every
                                  // event; dead sites pair through this)
-  for (uint32_t b = 0; b < nb; ++b)
+  for (uint32_t b = 0; b < nb; ++b) {
+    evs_store.begin_row(); // block b's row begins here
     for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
       const Instr &I = fn.code[i];
       // the participation gate: exact, in-bounds, non-trapping access
@@ -109,7 +113,7 @@ constexpr bool opt_dse(Fn &fn, const An &A, OptStats &os) {
             .val = (I.k == K::Store && I.c2 != NONE && I.c2 < nv)
                        ? (uintlen_t)I.c2
                        : opt_ns::none_v};
-        evs[b].push_back(ev);
+        evs_store.push(ev);
         ev_at.push_back(i);
         continue;
       }
@@ -118,10 +122,12 @@ constexpr bool opt_dse(Fn &fn, const An &A, OptStats &os) {
           I.k == K::Const || I.k == K::Copy || I.k == K::Phi || I.k == K::Len ||
           (I.k == K::Bin && I.b != B::Div && I.b != B::Mod);
       if (!transparent) {
-        evs[b].push_back({.kind = opt_ns::dse_break_v});
+        evs_store.push({.kind = opt_ns::dse_break_v});
         ev_at.push_back(i);
       }
     }
+  }
+  const auto evs = evs_store.rows(); // the spans over the one arena
   // ---- the kernel -------------------------------------------------------
   const std::vector<opt_ns::dse_dead_t> dead =
       opt_ns::calculate_dead_stores<V>(evs);

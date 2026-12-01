@@ -41,6 +41,9 @@
 
 #include "../config.hpp"
 
+#include <span>
+#include <vector>
+
 // ============================================================================
 // 5. IR: three-address code in basic blocks
 // ============================================================================
@@ -439,3 +442,50 @@ constexpr void count_operand_uses(const Fn &fn, uint32_t nv,
   for (const Instr &I : fn.code)
     bump_uses_of(I, nv, uses);
 }
+
+// ---- the flat rows store --------------------------------------------------
+// ONE BIG ARRAY instead of n little ones (the round-thirteen discipline):
+// the per-block event rows every SSA-shaped pass gathers (ssa_construct's
+// and mem2reg's rename streams, dse's and ldelim's memory events) are
+// pushed into a single arena, each row's BEGIN recorded at its walk head,
+// then re-rooted as spans once at the end -- O(total) pushes and three
+// allocations regardless of the row count, versus one growing little
+// vector per row (and the gather walks keep their exact program order,
+// which is what keeps the tables byte-identical). The rows ALIAS the
+// arena: keep both alive as long as the rows are read (they travel
+// together here).
+template <class T> struct flat_rows_t {
+  // THE ROW CONTRACT (the round-thirteen landmine, made structural):
+  // begin_row() marks the START of row i -- call it at the TOP of the
+  // block's loop, before that row's pushes; row i spans
+  // [begins[i], begins[i+1]) and the LAST row runs to the arena's end
+  // (the lazy terminator -- no end-of-loop bookkeeping to forget, and
+  // a store that gathered nothing reports zero rows, not one empty
+  // one). The original design kept an initial {0} offset, which paired
+  // with the call sites' top-of-loop begin_row() marks shifted every
+  // row by one and silently DROPPED the last row's events entirely
+  // (each row read the PREVIOUS row's extent; the last read empty)
+  // -- the whole battery segfaulted at startup until the store was
+  // re-cut to the one convention every call site already used.
+  std::vector<T> arena{};
+  std::vector<size_t> begins{}; // per-row BEGIN offsets
+
+  constexpr void begin_row() { begins.push_back(arena.size()); }
+  constexpr void push(const T &e) { arena.push_back(e); }
+  constexpr size_t size() const noexcept { return begins.size(); }
+  constexpr size_t row_end(size_t i) const noexcept {
+    return i + 1 < begins.size() ? begins[i + 1] : arena.size();
+  }
+  constexpr std::span<const T> row(size_t i) const noexcept {
+    return std::span<const T>(arena.data() + begins[i], row_end(i) - begins[i]);
+  }
+  // the span-vector materialization for the `const auto &` kernels and
+  // table-driven walks (rename_ssa's events_of_block, dse's and mem's
+  // rows): one small vector of views, still zero little arrays
+  constexpr std::vector<std::span<const T>> rows() const {
+    std::vector<std::span<const T>> out(size());
+    for (size_t i = 0; i < size(); ++i)
+      out[i] = row(i);
+    return out;
+  }
+};

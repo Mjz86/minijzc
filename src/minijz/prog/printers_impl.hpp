@@ -369,3 +369,23 @@ MJZ_RUNNER_FN OptStats sum_ostats(const Program &P) {
   }
   return t;
 }
+
+// ---- the report totals (the round-twelve dedup wave: compile_report
+// and run_demos hand-rolled the same fold verbatim; the printf REPORTS
+// stay at the sites -- their counter lists differ)
+MJZ_RUNNER_FN ProgTotals sum_prog_totals(const Program &P) {
+  ProgTotals T{};
+  T.os = sum_ostats(P);
+  for (const FnUnit &U : P.fns) {
+    T.ssa_i += U.ssa.code.size();
+    T.opt_i += U.opt.code.size();
+    T.dst_i += U.destroyed.code.size();
+    T.phis += U.sstats.phis;
+    T.de_c += U.dstats.edges_split;
+    T.dz_c += U.dstats.copies;
+    T.dse += U.dstats.self_copies;
+    T.dcy += U.dstats.cycles_broken;
+    T.dfu += U.dstats.fused;
+  }
+  return T;
+}

@@ -95,29 +95,33 @@ constexpr bool opt_ldelim(Fn &fn, const An &A, OptStats &os) {
   // positions ancestor frames still reference) -- are the GENERIC
   // KERNEL (opt_ns::mem_ns::run_dom_scoped_table).
   const uint32_t nb = fn.nblocks();
-  std::vector<std::vector<opt_ns::mem_event_t>> evs(nb);
+  // ONE flat arena instead of nb little rows (round thirteen's
+  // flat_rows_t; the walk order -- and every load ordinal -- is
+  // byte-identical, only the storage changed)
+  flat_rows_t<opt_ns::mem_event_t> evs_store{};
   std::vector<uint32_t> load_at{}; // load-event order -> instr index
   std::vector<char> drop_at(nb, 0);
   for (uint32_t b = 0; b < nb; ++b) {
     drop_at[b] = fn.preds[b].size() > 1;
+    evs_store.begin_row(); // block b's row begins here
     for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
       const Instr &I = fn.code[i];
       if (I.k == K::Store) {
         const bool single = I.a != NONE && I.a < nv && AI.single[I.a] != NONE;
         if (!single) { // may write ANY slot
-          evs[b].push_back({.kind = opt_ns::mem_clear_v});
+          evs_store.push({.kind = opt_ns::mem_clear_v});
           continue;
         }
         const uint8_t ck = (I.b2 != NONE && I.b2 < nv && kc[I.b2]) ? 1 : 0;
         const val_t cv = ck ? kv[I.b2] : 0;
-        evs[b].push_back({.kind = opt_ns::mem_store_v,
-                          .group = AI.single[I.a],
-                          .key_tag = ck,
-                          .key_a = (I.b2 != NONE && I.b2 < nv) ? (uintlen_t)I.b2
-                                                               : opt_ns::none_v,
-                          .key_b = (uintlen_t)(int64_t)cv,
-                          .val = (I.c2 != NONE && I.c2 < nv) ? (uintlen_t)I.c2
-                                                             : opt_ns::none_v});
+        evs_store.push({.kind = opt_ns::mem_store_v,
+                        .group = AI.single[I.a],
+                        .key_tag = ck,
+                        .key_a = (I.b2 != NONE && I.b2 < nv) ? (uintlen_t)I.b2
+                                                             : opt_ns::none_v,
+                        .key_b = (uintlen_t)(int64_t)cv,
+                        .val = (I.c2 != NONE && I.c2 < nv) ? (uintlen_t)I.c2
+                                                           : opt_ns::none_v});
       } else if (I.k == K::Load) {
         const bool single = I.a != NONE && I.a < nv && AI.single[I.a] != NONE;
         if (!single)
@@ -126,20 +130,21 @@ constexpr bool opt_ldelim(Fn &fn, const An &A, OptStats &os) {
           continue;
         const uint8_t ck = (I.b2 != NONE && I.b2 < nv && kc[I.b2]) ? 1 : 0;
         const val_t cv = ck ? kv[I.b2] : 0;
-        evs[b].push_back({.kind = opt_ns::mem_load_v,
-                          .group = AI.single[I.a],
-                          .key_tag = ck,
-                          .key_a = (I.b2 != NONE && I.b2 < nv) ? (uintlen_t)I.b2
-                                                               : opt_ns::none_v,
-                          .key_b = (uintlen_t)(int64_t)cv,
-                          .val = I.dst});
+        evs_store.push({.kind = opt_ns::mem_load_v,
+                        .group = AI.single[I.a],
+                        .key_tag = ck,
+                        .key_a = (I.b2 != NONE && I.b2 < nv) ? (uintlen_t)I.b2
+                                                             : opt_ns::none_v,
+                        .key_b = (uintlen_t)(int64_t)cv,
+                        .val = I.dst});
         load_at.push_back(i);
       } else if (I.k == K::Call) {
         if (!I.args.empty())
-          evs[b].push_back({.kind = opt_ns::mem_clear_v});
+          evs_store.push({.kind = opt_ns::mem_clear_v});
       }
     }
   }
+  const auto evs = evs_store.rows(); // the spans over the one arena
   // the kill rule (the memory model, stated once as a predicate): a
   // store through THIS allocation kills the exact const key when
   // const-keyed, every vreg-keyed entry of the allocation otherwise

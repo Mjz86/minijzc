@@ -1,12 +1,17 @@
-# CONTINUE — next steps after checkpoint 35 (tce_merge decomposed)
+# CONTINUE — next steps after checkpoint 38 (the inverse-family
+# delegation refactor)
 
-Read SUMMARY.md (same zip root) first. The main repo is 25 commits
-ahead of origin/main; the vendored String clone sits PRISTINE on
-upstream `main` (nothing under `mjz_lib/` is modified — the user's
-directive), and every mjz_lib addition this repo carries lives in
-`generic/` written as-if-in-mjz_lib (merge route: `generic/README.md`;
-the local branch `graph-opt-kernels`, tip 2cb6c7d, keeps the same
-content as commits for diff review). This file is the resume manual.
+Read SUMMARY.md (same zip root) first. The main repo is THREE
+commits ahead of origin/main (round twelve + thirteen + this round's
+tip; GitHub main
+already carries the full checkpoint-35 history; the local round commits
+stay unpushed, the standing rule); the vendored String clone sits
+PRISTINE on upstream `main` (fresh clone at cf19e10, three commits
+past the ce6ea95 the ckpt-35 ledger recorded — upstream moved; the
+clone itself is unmodified, which is the requirement), and every
+mjz_lib addition this repo carries lives in `generic/`
+written-as-if-in-mjz_lib (merge route: `generic/README.md`). This
+file is the resume manual.
 
 ## THE PER-ROUND PROTOCOL (the user's directive, ckpt 33)
 
@@ -14,7 +19,9 @@ EVERY round that updates the codebase runs the dedup pass and records
 it here — not just before commits:
 1. **Scan**: `python3 /home/z/my-project/scripts/dup_scan.py 8` (and
    10/12 for the big twins) over src/. Copy the tool in if the sandbox
-   recycled; it is 60 lines of python.
+   recycled; it is ~95 lines of python (recreated ckpt 36 —
+   normalization: whitespace-stripped, blank lines and full-line `//`
+   comments dropped, md5 over the joined window).
 2. **Triage every hit**: read BOTH sites in full. A twin is removable
    ONLY if provably identical on every reachable input (guard
    equivalence incl. NONE handling, allocation order, filter
@@ -26,293 +33,392 @@ it here — not just before commits:
 4. **Record**: the round's accepted + rejected dedups land in this
    file's ledger (the section below) with the verification numbers.
 
+## What checkpoint 38 shipped: the inverse-family delegation refactor (round fifteen)
+
+The user's review of round thirteen/fourteen, verbatim grievances:
+inverse.hpp was "still full of stuff that's in csr", the rename
+loop "DID NOT use the bijective edge mapping" (it hand-rolled its own
+per-target occurrence cursors — a re-derivation OF the bijection,
+the twist), and the site/var reason was never ANSWERED. Three fixes:
+
+* **ONE CORE, ONE DELEGATION (graph/inverse.hpp)**: the engine is
+  now inv_forest_open_ (count → offsets → sizing, BEGIN for the
+  forward fill / END for the backward) + inv_forest_fill_ (the one
+  walk + a per-slot place(rindex, node_index, edge_index) callback)
+  + flatten_edge_datas_ (row-major payloads become one big array in
+  walk order). Every member is open, size its outputs, fill with a
+  lambda naming what its slots carry — plain = the empty lambda,
+  data = dret[rindex] = flat[e], bijection = bij[rindex] = e, both =
+  both lines; the four payload impl layers and the data-fill walk
+  died (no payload owns a walk). make_inv_edges_bijection is NOT a
+  twin at all: it DELEGATES — one call of csr.hpp's own
+  map_make_basic_inv_forest_edges_bijection over (the forest's rows,
+  the forest's node count) — so the backward square axis runs
+  upstream's byte-intact code, never a re-implementation. The two
+  dead graph-taking data members (make_inv_edges_data{,_bijection},
+  zero in-tree users) were cut: 17 net-new members, one core.
+* **THE BIJECTION, USED AS A MAP (graph/ssa.hpp, rename_ssa)**: the
+  hand-rolled slot_entry/entry_of cursor fill is GONE; the kernel
+  CALLS the graph-taking family member
+  (make_finv_edges_bijection(succs_of_block)) and inverts the
+  returned bij once into slot_of_edge (one big array, one pass), so
+  the succ-slot → pred-entry question is entry = slot_of_edge[e] −
+  the target's row begin — a pure lookup per slot. The call also
+  hands back the positional pred rows, so the preds_of_block
+  PARAMETER DIED: the kernel derives the rows from the succ forest
+  itself (fn.preds' discipline, by construction — the parameter's
+  consistency demand became a construction). Callers simplified:
+  an.hpp / mem2reg_impl / fuzz_kernels / unit tests drop the arg
+  (their fn.preds rows still feed the PLACEMENT policy). Targets
+  must name blocks below nb (the family engine's own assert; every
+  in-tree succ forest is NONE-gated clean).
+* **0004 REGENERATED (merge-patches)**: the old patch (four payload
+  cores, historical members rewritten) is stale; the new one is
+  ADDITIVE — upstream csr.hpp + the one core + the seventeen
+  net-new members verbatim from inverse.hpp; the three historical
+  members keep their inlined bodies (folding each onto the core is
+  upstream's call). Verified: dry-run applies clean on the pristine
+  clone AND the folded file compiles standalone in a full String-lib
+  copy with backward == historical.
+
+Dedup pass (protocol step): dup_scan.py recreated after the sandbox
+recycle (the ckpt-36 spec) and run at windows 8/10/12 over src/ —
+every hit re-triaged against the standing record: fuzz_graphs' 8/12
+windows are the corpus's per-entry templates (template cost), the
+divmagic/reassoc 8/10-12 windows are the rejected rebuild-tail twin,
+emit_c cmp_txt vs instr bname and the cx_tours tour templates are
+rejected on the standing record; NO new twins (the round's code
+lives in generic/, and its 17 members are open/size/fill-with-a-
+lambda over one core — the shape that cannot self-duplicate).
+
+Verification: units 6507 (same count, byte-identical outputs — the
+family fuzz kernel pins backward == the historical member's forest,
+forward == the ascending discipline, payload follow, dup-slot
+ownership; the rename kernel pins tables vs the recursive reference
+under both placements, the synthetic multi-root, and the random-path
+semantic walk), selftest 208, demo 206, e2e fuzz 200 mismatches 0,
+kernel fuzz 400 fails 0, header order 125 + umbrella, includes
+561/561, smoke_inv recompiled against the bridge (the nested clone is
+pristine upstream, so the String-only alllib_import include can no
+longer see the family — smoke now rides graph_lib.hpp like every
+other in-tree consumer).
+
+## What checkpoint 37 shipped: the table-driven SSA complexity sweep (round thirteen)
+
+The user's directive: in the generic SSA's rename function, precompute
+THE BIJECTION of the inverse-graph edges to the edges so the rename
+loop never SEARCHES, making duplicate edges deterministic — then sweep
+the same style (one big reserved array instead of many little ones)
+through the other parts to cut algorithmic complexity. Five files plus
+the shared store:
+
+* **THE EDGE BIJECTION (graph/ssa.hpp, rename_ssa)**: one big array,
+  slot_entry[e] = the pred-row entry succ slot e OWNS in its target's
+  positional row, built by one fill pass (b ascending, slots in slot
+  order — the forward-fill inverse discipline). The seeding walk's
+  per-succ-slot pred-row scan — O(pred-row) per edge — becomes O(1)
+  per slot. DUPLICATE EDGES ARE NOW DETERMINISTIC: the i-th repeated
+  edge seeds the i-th dup slot (the old last-match search seeded only
+  the LAST match and left the earlier dup slots unseeded — so the
+  2-slot Phi lowering wrote only b2/f and left a/t at the
+  placeholder's NONE/0: a half-seeded phi). Unit test 16e and the
+  kernel fuzz now pin the every-dup-slot rule; the fuzz reference
+  walk spells the same bijection occurrence-wise.
+* **THE VERSION-STACK ARENA (graph/ssa.hpp, rename_ssa)**: one big
+  array of pushes {var, site, prev} with head[v]/depth[v] tables; the
+  arena IS the undo log (a pop restores head from the popped slot's
+  prev), so the var_count per-var stack vectors AND the separate undo
+  vector die — one exact allocation instead of var_count + 1 growing
+  ones, sized by the up-front count (every phi def + every def event).
+* **The flat placement rows (ir/ssa_generic.hpp)**: the policy
+  wrapper's nb little rows + the make_basic_forest copy step die for a
+  count-prefix-fill build straight into the CSR, and the per-(block,
+  var) duplicate scan dies by a STAMP (an O(1) reset between vars that
+  clears nothing; pass two consumes the stamp so a repeated block in
+  one pure row emits once). Output contract unchanged (ascending
+  variable order).
+* **The An hub goes flat (opt/analysis/an.hpp)**: analyze()'s
+  adjs/prs (2*nb little vectors, rebuilt between EVERY driver round)
+  die — fs is the count-fill CSR straight from fn's succ slots (layout
+  identical by construction), fp is the kernel's own fs.make_inv(), and
+  ssa_construct's positional pred_rows are built directly from
+  fn.preds (the A.prs re-copy dies). ssa_construct's event stream is
+  ONE flat arena instead of nb little vectors.
+* **mem2reg + dse + ldelim, the same store**: mem2reg's X.evs and
+  X.sdefs (count-fill from (slot, block) pairs) go flat; m2r_place's
+  prs/scs die (X.succ_rows = A.fs — the analysis's own CSR, provably
+  the same construction the pass once hand-rolled; X.pred_rows =
+  make_basic_forest(fn.preds)); dse's and ldelim's event rows go
+  flat. The shared gather store is `flat_rows_t` in ir/instr.hpp (one
+  arena + row begins + spans over it — the knowledge hub, per
+  reuse-first).
+
+THE PARITY NOTE (read before re-baselining): if a baseline program
+ever places a phi at a cbr-both-arms join (pred row [p,p] from
+cbr(c,X,X)), the new code writes BOTH phi arms where the old wrote
+only the last slot's (a was the placeholder NONE). The audit corpus
+never hit the case in 146 runs (parity held byte-identical); the unit
+test and the kernel fuzz pin the new rule either way.
+
+The round's dedup pass (windows 8/10/12 over src/): every cross-file
+hit re-triaged and REJECTED on the standing record (bc_defs/instr
+opcode mirror; emit_c cmp_txt vs instr bname; deadargs/icf walk
+openings; divmagic/ifconv seeding; divmagic/reassoc rebuild tails;
+the fuzz corpus's per-entry templates). NEW on record:
+ssa_generic's 161-168 == 185-192 same-file pair at window 8 — the two
+passes of the count-then-fill discipline (the fill re-walks the exact
+enumeration the count measured; the parallel openings are the
+pattern's own proof, not a hoistable twin) — dissolves at window 10
+anyway. Floor held.
+
+THE FLAT-ROWS BACKLOG (this round's audit, the next rounds' queue —
+each a many-little-vectors site, ordered by driver-round frequency):
+sccp.hpp uses(nv); dce.hpp args_of(code.size()) — PER-INSTRUCTION
+rows; jthread.hpp args_of(n0); splice.hpp srows/prows;
+vn_sites.hpp sargs/spreds/sites_of_block; licm.hpp
+sargs/sites_of_block; unreach.hpp rows; loop_shape.hpp +
+unswitch_shape.hpp rows; regalloc.hpp succ_rows/args_of_site;
+emit_plan_impl.hpp succ_rows; icf keys; deadargs alive/softs; taildup
+need/bvals/bphi; unroll bmap/fresh/entry; unswitch_bif vm_vals/
+vm_phi/dcache; tce_merge vmap/Mp; tailrec Mp; callgraph adj;
+vm_impl off; astrun lin/adj; stack_alloc operands/safe. Same recipe
+per site: one arena + begins (+ spans for the kernel rows), gather
+order byte-identical, parity the gate.
+
+## What checkpoint 36 shipped: argpromo decomposed + one accepted dedup (round twelve)
+
+opt_argpromo 415 lines -> 51-line driver + argpromo_impl.hpp (the
+support layer: the ARG_* budgets + ARG_EL_NAMES, ApRW, ApCtx, and the
+ap_* phases in the monolith's exact order — resolve_len, callee_ok,
+fresh_table, param_indices, fresh_uses_ok, sort_indices,
+resolve_sites, build_clone, decide, apply_rewrites). argpromo.hpp:
+415 -> 106 lines. The monolith's def_const forwarding lambda died in
+the split (direct ipa_def_const calls). Parity held on the first try
+(146 runs + both fuzz windows) — but the round STILL hit a landmine,
+below.
+
+THE LANDMINE (record for every future split; it cost the round its
+clean-parity bragging rights): ProgTotals — the round's new shared
+type — initially sat in program.hpp BELOW the compile_impl include.
+The header-only build's include circle (program.hpp ->
+compile_impl.hpp -> printers.hpp -> printers_impl.hpp -> back into
+the still-incomplete program.hpp) means every name printers_impl.hpp
+uses must exist BEFORE the compile_impl include point. sum_ostats
+survived the circle by accident (its printers_impl definition
+doubles as its first declaration, and OptStats comes from
+pass_cfg.hpp at the top); a new TYPE cannot. The ENTIRE multi-TU
+battery (parity, selftest, units, fuzz, stress) was green while
+every standalone-header compile failed — the header-order gate
+caught it. THE RULE: new names for printers_impl.hpp go in
+program.hpp's light section (above the compile_impl include), never
+below it.
+
+The round's dedup pass (windows 8/10/12 over src/):
+* ACCEPTED: cli_run/demo's verbatim 14-line report-totals fold ->
+  ProgTotals + sum_prog_totals (program.hpp/printers_impl.hpp, the
+  sum_ostats treatment); the printf REPORTS stay at the sites (their
+  counter lists differ).
+* REJECTED, re-confirmed on record: the six cross-file stragglers are
+  all prior rejections (bc_defs/instr opcode mirror; emit_c cmp_txt
+  vs instr bname; deadargs/icf walk openings; divmagic/ifconv
+  seeding prologue; divmagic/reassoc rebuild tails).
+* REJECTED (new, on record): the same-file regions in fuzz_graphs
+  (12), fuzz_kernels (2), fuzz_run (2), cx_tours (3) — the fuzz
+  corpus's per-entry template blocks: each kernel entry shares the
+  check-template shape by construction. Template cost, not
+  algorithmic twins.
+* Side effect: the argpromo/fnspec driver-prologue twin dissolved at
+  window 8 (the split rephrased the driver's census lines). Nothing
+  was shared deliberately.
+Post-split scan: the accepted twin is gone; every remaining
+cross-file hit is an on-record rejection. The floor held.
+
 ## What checkpoint 35 shipped: tce_merge decomposed (round eleven)
 
-tce_merge 357 lines -> 35-line driver + tce_merge_impl.hpp (the
-support layer: the shared tce vocabulary, TceSite, TmCtx, and the six
-tm_* phases in the monolith's exact order). tailrec.hpp: 745 -> 365
-lines. The UsCtx lesson applied proactively — TmCtx's id fields
-default to NONE exactly like the monolith's locals — and NO landmine
-fired: parity held on the first try (146 runs + both fuzz windows).
-The two preserved asymmetries are on the impl header's landmine
-ledger: siteSEL is NOT pre-created (allocated at the member's Ret
-emission), and site args are PADDED in place during member emission
-(the latch chain's sitearg indexes the padded [sel', a_0..a_{M-1}]).
-THE OTHER OBSERVABLE this split must always respect: new_anon_vreg's
-allocation ORDER (the audit table keys on vreg ids) — the phase list
-and tm_alloc's nesting are load-bearing, not stylistic.
-
-The round's dedup pass: the window-8/10/12 scan is at its floor —
-two hits triaged and REJECTED on the ckpt-33 seed-decl-prologue
-precedent (argpromo/fnspec's driver prologue = the arity gate + the
-ipa_collect_call_sites CALL SITE; divmagic/ifconv's nb/nv + kc/kv
-seeding prologue = seed_consts' out-param call cost). The post-split
-scan output is byte-for-byte identical to pre-split. Recorded in the
-ledger below. NEW PROTOCOL RULE (the user's directive): BOTH .git
-directories ride in every zip (see the Protocol section).
+tce_merge 357 lines -> 35-line driver + tce_merge_impl.hpp. The
+UsCtx lesson applied proactively (TmCtx's id fields default to
+NONE); no landmine fired. The two preserved asymmetries: siteSEL is
+NOT pre-created, and site args are PADDED in place during member
+emission. new_anon_vreg's allocation ORDER is observable (the audit
+table keys on vreg ids) — the phase list and tm_alloc's nesting are
+load-bearing.
 
 ## What checkpoint 34 shipped: unswitch decomposed (round ten)
 
-opt_unswitch 381 lines -> 35-line driver + unswitch_impl.hpp (UsCtx
-+ us_shape_ok/us_exits_ok/us_false_region/us_outside_uses_ok + the
-commit tail us_guard_blocks/us_emit_guards/us_merge_phis/us_rewire).
 THE LESSON of the round (record for every future decomposition): the
 first draft zero-initialized UsCtx's guard-block ids; the monolith
-initialized them to NONE per header. The && compound shape never
-allocates t1, so `if (U.t1 != NONE)` fell through and emitted the
-||-only `t1: br H' into BLOCK 0 — seed 20029's -O3 build looped
-forever. The 146-run parity did NOT catch it (the audit programs
-never hit compound-&&); the committed differential fuzz window did, on
-the first try. Two rules: (1) a context struct replacing
-function locals must copy the locals' INITIALIZERS exactly
-(NONE-defaulted ids, not value-defaulted); (2) the wide fuzz windows
-are part of every decomposition's gate, not optional.
+initialized them to NONE. The && compound shape never allocates t1,
+so `if (U.t1 != NONE)` fell through and emitted the ||-only
+`t1: br H' into BLOCK 0 — seed 20029's -O3 build looped forever.
+The 146-run parity did NOT catch it (the audit programs never hit
+compound-&&); the committed differential fuzz window did, on the
+first try. Two rules: (1) a context struct replacing function locals
+must copy the locals' INITIALIZERS exactly; (2) the wide fuzz
+windows are part of every decomposition's gate, not optional.
 
 ## What checkpoint 33 shipped: the dedup campaign, round two
 
-The window-8/10/12 scan after ckpt 31/32 found the stragglers; ten
-waves removed the proved-identical twins, byte-identical at every
-step:
+for_each_operand + rewrite_operands (ir/instr.hpp) collapsed eleven
+hand-rolled mark/chk/one/rw enumerations; vn_run (cse/gvn's shared
+driver); remap_vreg_fields adoption; any_fn_in_closure; the in-file
+twins (trap_out, one-arm-polarity, emit_arr_bounds, line_of,
+paren_expr). Net -60 lines.
 
-1. **`for_each_operand` + `rewrite_operands`** (ir/instr.hpp): the
-   fixed a/b2/c2/args operand traversal, once. Eleven hand-rolled
-   mark/chk/one/rw enumerations collapsed (rotate_impl, unswitch x2,
-   lcf_impl, lcf_rt, lcf_sim, regalloc, astrun, vn_sites' rewrite,
-   bump_uses_of's own body). reassoc's bump copy (a ckpt-31 miss) and
-   jthread's use census became plain `bump_uses_of` calls.
-2. **`vn_run`** (opt/scalar/vn_sites.hpp): the cse/gvn driver. Both
-   passes were verbatim twins outside the site-fill policy and the
-   stats counter; cse is a one-line policy now, gvn states its three
-   entry kinds.
-3. **remap_vreg_fields adoption**: callgraph + tailrec's inline
-   five-field permutation copies (their mapv maps NONE->NONE, so the
-   shared guards are vacuous — proved).
-4. **`any_fn_in_closure`** (opt/interprocedural/constcall.hpp): the
-   call-graph closure worklist; closure_has_depth/fn_pure_closure
-   are predicate one-liners.
-5. **In-file twins**: vm_step's eleven trap-stop copies -> trap_out;
-   astrun's And/Or mirror arms -> one arm + polarity; emit_c's
-   Load/Store bounds emission -> emit_arr_bounds; diag's line scan
-   -> line_of; parser's if/while '( expr )' -> paren_expr.
-
-Verification: parity 146 byte-identical, fuzz 1-300 + 20000-20300
-identical modulo timing, selftest 208, units 6482, header order 116,
-includes 529, stress ALL PASS. Net -60 lines.
-
-## What checkpoint 32 shipped: the generic localization + the params
-
-1. **generic/ is the single carrier.** All 32 kernel headers moved
-   VERBATIM (md5-verified) into `generic/mjz_lib/{opt,graph}/`; the
-   clone reverted to pristine upstream `main`; the four
-   upstream-file changes ride as patches in `generic/merge-patches/`
-   (alllib hook, algo includes, the implace_string `template`
-   conformance fix, the OPTIONAL csr family fold — never both that
-   and graph/inverse.hpp). inverse.hpp itself is the split carrier
-   for the thirteen net-new inverse-family members (the three
-   historical stay in upstream csr.hpp; shadowing would be an
-   order-dependent ODR trap). graph_lib.hpp imports both families
-   (single import point); CMake + the header-order gate carry the
-   clone's graph module dir for the upstream-form quoted includes.
-2. **The param-driven survey** (the user's example: "a dominator
-   interval param"). The opt family was ALREADY param-driven (vn/
-   mem/ssa take dominator_tree; inv takes dom_begin/dom_end — licm
-   passes An's A.ib/A.ie; layout takes cfg's reachable mask; phis
-   takes DFs), and An is 100% kernel-built. The one genuine inline
-   site — rmas's reducible FAS computing idoms internally — gained
-   the `..._given_dominators` sibling; the 3-arg form builds and
-   forwards; fz_rmasp self-differentials the two forms every seed
-   (35408 checks, 0 fails).
-3. **Rejected on record**: rmas's internal make_basic_forest(net.
-   succs) conversions (flow input format over internal data), cut's
-   symmetrization forest, matching's bipartite transpose (the
-   Hopcroft-Karp working set), min-equivalent's internal SCC
-   condensation (no second consumer).
-
-## What checkpoint 31 shipped: the code-bloat cleanup
-
-The user's finding: "many places have the exact same algorithm
-implemented inline as the algorithm that's in other files." A
-mechanical scan (normalized 8-line windows across src/) confirmed
-it; three commits removed the twins with byte-identical parity at
-every step (146 runs, fuzz windows, full battery):
-
-1. **instr.hpp became the IR knowledge hub**: seed_consts +
-   seed_single_def_consts (TWELVE hand-rolled kc/kv seedings
-   collapsed), remap_vreg_fields + remap_stk_arrays (the clone
-   permutation rewrite, was in argpromo/fnspec/deadargs),
-   bump_uses_of + count_operand_uses (the bump lambda, was in six
-   files).
-2. **emit_plan.hpp**: make_fuse_table — the branch-fusion gate now
-   called by BOTH make_emit_plan and astrun's assign_slots (the
-   mirror that fuzz seed 33 proved dangerous can never drift again);
-   mark_referenced_blocks + append_source_range_banner (the two text
-   backends' label mask + source banner).
-3. **vn_sites.hpp** (opt/scalar/): cse/gvn's verbatim glue — vn_u,
-   vn_fill_bin_site, vn_rewrite_completed_map. The passes differ
-   only in which entry kinds they admit.
-4. **ipa_sites.hpp** (opt/interprocedural/): the call-site census,
-   the Const-behind-a-vreg lookup, the arity gate (argpromo/fnspec).
-5. **loop_shape.hpp**: innermost_headers_by_nest,
-   loop_single_exit_target, loop_zero_trip_exit — the lcf/unroll
-   twins (and loop_scan's header list, a third copy).
-6. lcf_eval1 moved to lcf_sim.hpp (both users include it);
-   emit_c's two in-file xorbase copies hoisted to one; the builder's
-   And/Or diamonds merged (only the first cbr's polarity differs).
-
-Net: ~-250 code lines, ~350 lines of duplication converted to
-shared, single-definition code. The scan tool lives at
-/home/z/my-project/scripts/dup_scan.py (NOT in the repo — copy it in
-if the sandbox recycles; it is 60 lines of python, window size 8).
-
-## STANDING REQUIREMENTS (added by the user's directive, ckpt 31;
-## sharpened into the per-round protocol above, ckpt 33)
+## STANDING REQUIREMENTS (the user's directive, ckpt 31+)
 
 1. **The code-bloat cleanup / deduplication pass runs BEFORE every
-   finalized commit.** Before committing ANY change: diff-scan the
-   touched files for inline twins (the dup_scan.py pattern) and for
-   hand-rolled copies of mjz_lib kernels / instr.hpp helpers; reuse
-   FIRST, then write new code. Byte-identical parity is the gate —
-   a shared function must be provably identical to every twin it
-   replaces (NONE-vs-<nv guard equivalence, allocation order,
-   filter strictness), or it stays local with the difference
-   documented.
+   finalized commit** (now the per-round protocol above): diff-scan
+   the touched files for inline twins (the dup_scan.py pattern) and
+   for hand-rolled copies of mjz_lib kernels / instr.hpp helpers;
+   reuse FIRST, then write new code. Byte-identical parity is the
+   gate — a shared function must be provably identical to every twin
+   it replaces, or it stays local with the difference documented.
 2. **Code quality and fuzz testing for EVERY component.** No new
    kernel, pass, or helper ships without: (a) the THE MODEL / THE
    FIXPOINT / THE ROWS-style contract comment, (b) its own fuzzer
-   entry when it is a kernel (KZ_FNS + KZ_NAMES + fuzz_base counter
-   arrays — all three, the static_assert catches drift), or a
-   differential fuzz window when it is a pass, (c) the full battery
-   green (selftest, units, header order, include portability,
-   parity, stress, audit regen).
+   entry when it is a kernel, or a differential fuzz window when it
+   is a pass, (c) the full battery green (selftest, units, header
+   order, include portability, parity, stress, audit regen). ckpt
+   36 addition: the header-order gate is what catches the
+   header-only include circle — never skip it on a split that
+   touches program.hpp/printers.hpp.
 
 ## Rejected dedups (the reasons on record)
 
-- **argpromo/fnspec's driver prologue** (ckpt 35): the 8-line arity
-  gate + `ipa_collect_call_sites` opening is the shared helper's
-  CALL SITE in both passes — the ckpt-33 seed-decl-prologue
-  precedent (the call cost of a shared primitive stays at the
-  sites). Stays duplicated.
-- **divmagic/ifconv's seeding prologue** (ckpt 35): the nb/nv
-  guards + kc/kv decls around the `seed_consts` call — the same
-  precedent; half the sites seed into context members a
-  pair-returning helper cannot serve. Stays duplicated.
-
-- **intervals.hpp's raw use census** (ckpt 33): it deliberately
-  EXCLUDES Phi edge args — is_cmp_def counts scalar comparison uses
-  only, so bump_uses_of (which counts args) would change the
-  single-use gate. Stays local.
+- **the fuzz corpus's per-entry templates** (ckpt 36): the same-file
+  regions in fuzz_graphs/fuzz_kernels/fuzz_run/cx_tours are the
+  corpus generators' entry blocks sharing the check-template shape by
+  construction. Template cost, not algorithmic twins.
+- **argpromo/fnspec's driver prologue** (ckpt 35; dissolved at
+  window 8 by the ckpt-36 split): the 8-line arity gate +
+  `ipa_collect_call_sites` opening is the shared helper's CALL SITE
+  in both passes — the ckpt-33 seed-decl-prologue precedent.
+- **divmagic/ifconv's seeding prologue** (ckpt 35): the nb/nv guards
+  + kc/kv decls around the `seed_consts` call — the same precedent.
+- **intervals.hpp's raw use census** (ckpt 33): deliberately EXCLUDES
+  Phi edge args — bump_uses_of would change the single-use gate.
 - **emit_c's cmp_txt vs instr.hpp's bname** (ckpt 33): a 6-case
-  emission subset whose `default: "!="` is load-bearing for the
-  negation path vs the full diagnostic table. Different contracts;
-  coupling them would silently change C output the day one table
-  gains a spelling. Stays local.
+  emission subset whose `default: "!="` is load-bearing vs the full
+  diagnostic table.
 - **deadargs/icf's Call-walk openings** (ckpt 33): 5-line traversal
-  skeletons around different inner logic — the divmagic/reassoc
-  precedent (a callback walker would be over-abstraction).
-- **the seed_consts decl prologue** (ckpt 33): the seed CALL is
-  already the shared primitive; the two decl lines are the out-param
-  call cost, and half the sites seed into context members
-  (S.kc/X.kc/P.kc) a pair-returning helper cannot serve.
+  skeletons around different inner logic.
+- **the seed_consts decl prologue** (ckpt 33): the call cost of the
+  shared primitive stays at the sites.
 - assign_slots' liveness/interference/coloring stay local in
-  astrun.hpp: the kernel interference adds UNCONDITIONAL pairwise
-  entry-def edges (seed 804's fix) which would change the degree
-  sort and thus the slot ids; and the site tables would allocate
-  per-instr vectors inside the CONSTEXPR pipeline (the 4 GiB
-  evaluation budget). The fuse gate (make_fuse_table) IS shared —
-  that was the sound half.
-- divmagic/reassoc's rebuild tails (nc/nbl compaction) are
-  look-alikes around DIFFERENT inner logic; a generic
-  rebuild-with-callback would be over-abstraction. Left as is.
+  astrun.hpp (the unconditional pairwise entry-def edges and the
+  CONSTEXPR-budget site tables); the fuse gate (make_fuse_table) IS
+  shared.
+- divmagic/reassoc's rebuild tails are look-alikes around DIFFERENT
+  inner logic.
 - bc_defs.hpp vs instr.hpp opcode tables: the bytecode/IR mirror is
   by design (two layers, one mapping).
-- sccp's uses[] pushes site INDICES, not counts — not the bump
-  counter; stays local.
+- sccp's uses[] pushes site INDICES, not counts — stays local.
 
 ## Where the next work is (priority order)
 
-1. **OPT_CHECKLIST queue** (re-measured after ckpt 35): argpromo
-   (~415), unswitch_shape (433, the shared matcher + clone
-   machinery; check function sizes when reached). REUSE FIRST (the
-   per-round protocol above); the UsCtx lessons apply
-   (NONE-defaulted ids; the allocation-order observability note
-   from ckpt 35's landmine ledger).
+1. **OPT_CHECKLIST queue** (re-measured after ckpt 36):
+   unswitch_shape.hpp (433 lines; the biggest functions are
+   compound_shape_of ~160 lines and the emit_loop_clone clone
+   machinery; all three unswitch paths call it). REUSE FIRST (the
+   per-round protocol above); the UsCtx lesson (NONE-defaulted ids)
+   and the ckpt-36 program.hpp circle lesson apply.
 2. **mjz_lib extraction candidates**: the loop-family gates
    (loop_single_exit_target et al.) are candidates for
-   generic/mjz_lib/opt/shape.hpp once a second consumer exists
-   (rmas's given_dominators form is ready for the same consumers).
+   generic/mjz_lib/opt/shape.hpp once a second consumer exists.
 3. **The LLVM-gap backlog** (OPT_CHECKLIST section A/B): PRE/LCM,
    loop-access/dependence, SCEV unification; DSE's chains are DONE.
-   Machine layer: block placement (layout kernels are the
-   foundation), peephole, spill splitting, shrink-wrapping.
-4. **Widen the fuzz window**: post-unswitch windows 1-300 +
-   20000-20300 verified this checkpoint (20029 proved their worth).
-   The committed fuzz_parity.sh windows for refactors must be
-   re-baselined after any new pass fires.
+   Machine layer: block placement, peephole, spill splitting,
+   shrink-wrapping.
+4. **Widen the fuzz window**: windows 1-300 + 20000-20300 verified
+   this checkpoint; re-baseline the committed fuzz_parity.sh windows
+   after any new pass fires.
 
-## Build in a recycled sandbox (the short version)
+## Build in a recycled sandbox (the ckpt-36 fresh-clone recipe)
 
-1) cmake is gone again? recreate the shim (the cache points at it):
-   mkdir -p scripts/shim, then write scripts/shim/cmake as a /bin/sh
-   script whose whole body is: if [ "$1" = "-E" ] && [ "$2" =
-   "cmake_link_script" ]; then while IFS= read -r line; do if [ -n
-   "$line" ]; then eval "$line" || exit $?; fi; done < "$3"; fi;
-   exit 0  — then chmod +x it and point build/CMakeCache.txt's
-   CMAKE_COMMAND:INTERNAL at it.
-1b) CMakeLists include dirs changed while cmake is the shim? inject
-   into the baked build tree (ckpt 32 added the graph module dirs):
-   append the new -I paths to CXX_INCLUDES in
-   build/CMakeFiles/minijz.dir/flags.make AND
-   build/CMakeFiles/minijz_unit_tests.dir/flags.make, and sed the
-   matching -I token in build/CTestTestfile.cmake's cx_check lines.
-2) rebuild (touch the TUs: the shim skips cmake_depends):
-   bash scripts/rebuild.sh
-3) the battery:
+This session started from a FRESH GitHub clone (no build tree, no
+cmake on PATH, no scripts/ outside the repo, no mjz_lib):
+1) clone both repos and put the String clone IN-REPO (the zip
+   protocol wants its .git in the archive; /mjz_lib is gitignored so
+   status stays clean):
+   git clone https://github.com/Mjz86/minijzc .
+   git clone https://github.com/Mjz86/String mjz_lib
+   (the nested layout mjz_lib/mjz_lib/graph/csr.hpp is what the
+   CMake probe and the bridge header find)
+2) NO cmake? build/Makefile was hand-written for the multi-TU build
+   (kept in the working tree, gitignored): 11 TUs
+   (src/tu/{main,cli_app,debugger,demo,shrink,cxtours,fuzz,
+   fuzz_kernels,prog,backends,runners}.cpp) with -DMJZ_MULTI_CPP,
+   plus tests/unit_tests.cpp; flags: g++ -std=c++20 -O2 -DNDEBUG
+   -fconstexpr-depth=81920 -fconstexpr-ops-limit=4294967295; include
+   dirs: -I.. -I../src -I../mjz_lib -I../mjz_lib/mjz_lib/graph. A
+   full build is ~2 min on 2 cores. Touch all TUs before rebuilding
+   after header edits (the Makefile has no header depfiles).
+3) the battery (all gates run green on exactly this recipe in
+   ckpt 36):
    ./build/minijz --selftest          # 208
-   ./build/minijz_unit_tests          # 6482
    ./build/minijz --demo              # 206
+   ./build/minijz_unit_tests          # 6482
    ./build/minijz --fuzz-kernels=30000   # all 60 components
    ./build/minijz --fuzz=800              # e2e window
-   bash scripts/stress.sh             # via MINIJZ_BIN=./build/minijz
-   bugrepros: run each *.mjz under --check-all
+   MINIJZ_BIN=./build/minijz bash scripts/stress.sh
+   bugrepros: each bugrepro/*.mjz under --check-all (-O3 and
+   --disable=scctco)
+   plus the gates below; parity needs a baseline binary FIRST
+   (cp build/minijz /home/z/my-project/baseline/minijz before any
+   source change).
+4) dup_scan.py is NOT in the repo — recreate at
+   /home/z/my-project/scripts/dup_scan.py (the normalization is
+   documented in step 1 of the per-round protocol above).
+5) clang-format 16.0.6 IS obtainable: pip install
+   clang-format==16.0.6 (worked this session; run
+   `clang-format --dry-run --Werror` tree-wide).
 
 ## The gates that protect the tree
 
-bash scripts/include_portability_test.sh    # 538/538
-bash scripts/header_order_test.sh           # 118 + umbrella
+bash scripts/include_portability_test.sh    # 561/561 (clean ckpt-35
+                                           # tree measures 557; the
+                                           # older 538 ledger number
+                                           # does not reproduce on
+                                           # the fresh clone)
+bash scripts/header_order_test.sh           # 125 + umbrella (clean
+                                           # tree: 124; ditto the
+                                           # older 118 record)
 python3 scripts/regen_audit_results.py      # identical unless a new
                                            # pass fires on the audit
                                            # programs
-bash scripts/parity_diff.sh /tmp/minijz.baseline ./build/minijz
+bash scripts/parity_diff.sh /home/z/my-project/baseline/minijz \
+                           ./build/minijz
                                            # 146 runs, byte-identical
                                            # (rebuild the baseline
                                            # from a clean HEAD first)
+bash scripts/fuzz_parity.sh <old> <new> 1 300          # both windows
+bash scripts/fuzz_parity.sh <old> <new> 20000 20300
 clang-format --dry-run --Werror <file>      # 16.0.6, tree-wide clean
-                                           # (NOT available in this
-                                           # sandbox this session)
 
-## Protocol (updated ckpt 31)
+## Protocol (updated ckpt 36)
 
 README task-list ledger update -> THE DEDUP PASS over the touched
 files (standing requirement 1) -> full battery green (standing
-requirement 2) -> commit -> `download/NN-*.zip` with fresh
-SUMMARY.md + CONTINUE.md -> archive excluding `./build`,
-`./build-ho`, and the `./fuzz_native` ARTIFACTS only (the untracked
-`fz*.exe` / `fz*.out` logs; the 828-file tracked corpus rides along
--- with .git shipping, the unpacked tree must be a CLEAN checkout,
-`git status` empty at HEAD) -> do NOT push origin.
+requirement 2, the header-order gate included) -> commit ->
+`download/NN-*.zip` with fresh SUMMARY.md + CONTINUE.md -> archive
+excluding `./build`, `./build-ho`, and the `./fuzz_native` ARTIFACTS
+only (the untracked `fz*.exe` / `fz*.out` logs; the 828-file tracked
+corpus rides along -- with .git shipping, the unpacked tree must be
+a CLEAN checkout, `git status` empty at HEAD) -> do NOT push origin.
 
 BOTH .git directories RIDE IN the zip (the user's directive, ckpt
 35): the top-level `./.git` (the full branch history + the working
 tree state ships — `git status` in the unpacked tree reproduces this
 checkpoint exactly) AND `./mjz_lib/.git` (the vendored clone's
-upstream + `graph-opt-kernels` branch tracking). Never exclude
-either.
+upstream tracking). Never exclude either.
 
 TRAPS: background processes die with the shell session (run
 synchronously, never `| tail` a build); the `continue`-vs-fall-
 through discipline is behavior; the allocation order of
 new_anon_vreg calls is observable (the audit table keys on vreg
-ids); formatting is clang-format 16.0.6 exactly; the kernel fuzzer's
-component table is ORDER-COUPLED (KZ_NAMES == KZ_FNS == fuzz_base's
-counter arrays); sharing a look-alike between passes REQUIRES proved
-identical semantics — the lcf precedent, now the standing rule.
+ids); formatting is clang-format 16.0.6 exactly (pip-installable);
+the kernel fuzzer's component table is ORDER-COUPLED (KZ_NAMES ==
+KZ_FNS == fuzz_base's counter arrays); sharing a look-alike between
+passes REQUIRES proved identical semantics — the lcf precedent, now
+the standing rule; NEW NAMES for printers_impl.hpp go in
+program.hpp ABOVE the compile_impl include (the ckpt-36 circle).

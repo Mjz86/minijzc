@@ -12,12 +12,15 @@
 // section 16).
 //
 // THE PROGRAM MODEL (what "generic" concretely means here):
-//   * blocks     0..n_blocks-1, a CFG as two CSR forests over the SAME
-//     edge set: succs_of_block (SLOT order, duplicates kept -- a cbr
-//     with both arms on one target contributes TWO entries, exactly
-//     like Fn::succ) and preds_of_block (POSITIONAL rows, ascending
-//     source order, exactly like Fn::preds -- a phi entry's index in
-//     the row is its edge's identity).
+//   * blocks     0..n_blocks-1, a CFG as succs_of_block, the ONE CSR
+//     input the rename kernel takes (SLOT order, duplicates kept -- a
+//     cbr with both arms on one target contributes TWO entries,
+//     exactly like Fn::succ): the kernel derives the POSITIONAL pred
+//     rows itself, by the graph-taking inverse family over the succ
+//     forest (make_finv_edges_bijection -- fn.preds' ascending
+//     discipline, by construction, so a phi entry's index in its row
+//     keeps its edge-identity meaning). The callers' own fn.preds
+//     still feed the PLACEMENT policy (the >=2-pred-slot rule).
 //   * variables  0..n_vars-1 -- pseudo-variables. For ssa_construct
 //     these are the source vregs; for mem2reg the promoted array
 //     slots; the layer never asks.
@@ -140,27 +143,70 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
                                                def_blocks_of_var);
   auto pure_rows = pure.range();
   auto pred_rows = preds_of_block.range();
-  std::vector<std::vector<uintlen_t>> rows(nb);
-  uintlen_t v = 0;
-  auto def_it = std::ranges::begin(def_blocks_of_var);
-  for (const auto &pure_row : pure_rows) {
-    const bool multi_def = std::ranges::size(*def_it) >= 2;
-    ++def_it;
-    if (multi_def) {
-      for (uintlen_t blk : pure_row) {
-        if (blk >= nb)
-          continue;
-        if (std::ranges::size(pred_rows[blk]) < 2)
-          continue;
-        bool dup = false;
-        for (uintlen_t x : rows[blk])
-          dup |= (x == v);
-        if (!dup)
-          rows[blk].push_back(v);
-      }
+  // ONE flat row store -- the forest IS {edges, nodes_index}, so the
+  // make_basic_forest copy step dies with the nb little row vectors --
+  // and the per-(block, var) duplicate scan dies by the STAMP: a
+  // stamp value != v means "not yet counted/emitted for var v", an O(1)
+  // reset between vars that clears nothing. ONE STAMP ARRAY PER PASS:
+  // the count pass's stamps cannot serve the fill pass -- after
+  // counting, stamp[blk] holds the LAST var that placed at blk, so a
+  // fill gate of `stamp[blk] == v` would fire for that last var only
+  // and leave every other counted slot at its zero-init (a phantom
+  // phi for var 0 -- the round-thirteen landmine the loop corpus
+  // caught: every multi-var join mis-placed all but its last var;
+  // the fresh fill_stamp discriminates independently). The
+  // count-then-prefix-then-fill discipline is the forward-fill inverse
+  // pattern (graph/inverse.hpp). Output contract
+  // unchanged: rows = the variables needing phis in block b, in
+  // ASCENDING variable order -- the order the old per-client loops
+  // produced and the phi-placeholder emission order depends on. (Name
+  // note: the pure graph_ns function of the same name returns the
+  // VAR-major relation; this wrapper returns the transposed,
+  // policy-filtered direction the IR consumes.)
+  gns::treversal_result_t<version_v> rows{};
+  rows.nodes_index.assign(nb, 0); // row lengths, then row BEGIN offsets
+  std::vector<uintlen_t> count_stamp(nb, ssa_none_v);
+  {
+    uintlen_t v = 0;
+    auto def_it = std::ranges::begin(def_blocks_of_var);
+    for (const auto &pure_row : pure_rows) {
+      const bool multi_def = std::ranges::size(*def_it) >= 2;
+      ++def_it;
+      if (multi_def)
+        for (uintlen_t blk : pure_row)
+          if (blk < nb && std::ranges::size(pred_rows[blk]) >= 2 &&
+              count_stamp[blk] != v) {
+            count_stamp[blk] = v; // first (block, var) occurrence: count once
+            ++rows.nodes_index[blk];
+          }
+      ++v;
     }
-    ++v;
   }
-  return gns::make_basic_forest<version_v>(rows);
+  uintlen_t total = 0;
+  for (uintlen_t blk = 0; blk < nb; ++blk) {
+    const uintlen_t len = rows.nodes_index[blk];
+    rows.nodes_index[blk] = total;
+    total += len;
+  }
+  rows.edges.assign(total, 0);
+  {
+    std::vector<uintlen_t> fill = rows.nodes_index;    // cursors over [0, nb)
+    std::vector<uintlen_t> fill_stamp(nb, ssa_none_v); // the fill's own
+    uintlen_t v = 0;
+    auto def_it = std::ranges::begin(def_blocks_of_var);
+    for (const auto &pure_row : pure_rows) {
+      const bool multi_def = std::ranges::size(*def_it) >= 2;
+      ++def_it;
+      if (multi_def)
+        for (uintlen_t blk : pure_row)
+          if (blk < nb && std::ranges::size(pred_rows[blk]) >= 2 &&
+              fill_stamp[blk] != v) { // first occurrence this var: emit
+            fill_stamp[blk] = v;      // later dups in the row skip
+            rows.edges[fill[blk]++] = v;
+          }
+      ++v;
+    }
+  }
+  return rows;
 }
 }; // namespace mjz::ssa_ns

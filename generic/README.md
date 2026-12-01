@@ -38,13 +38,19 @@ Every file is a verbatim copy of the branch's file except:
    `csr.hpp` is upstream's (the three historical members only), so
    phis.hpp names its provider directly. Post-merge the include
    resolves search-rule-#1 either way.
-2. `graph/inverse.hpp` is new AS A FILE: the thirteen NET-NEW members
-   of the inverse family (the four payload cores, the square
-   forward/both siblings, the universe octet), extracted verbatim
-   from the branch's `csr.hpp` rework. The three historical members
-   stay in upstream `csr.hpp` with names and byte behavior intact —
-   nothing is shadowed, so there is no ODR hazard between this folder
-   and the pristine clone.
+2. `graph/inverse.hpp` is new AS A FILE: the SEVENTEEN NET-NEW members
+   of the inverse family (the square forward quartet + the both-payload
+   backward sibling, the universe octet, the graph-taking quartet),
+   over ONE core (inv_forest_open_ + inv_forest_fill_ + a per-slot
+   place callback — every member is open, size its outputs, fill with
+   a lambda naming what its slots carry; no payload has a walk of its
+   own, and row-major payloads flatten once into one big array in walk
+   order). The three historical members stay in upstream `csr.hpp`
+   with names and byte behavior intact — nothing is shadowed, and the
+   backward graph-taking member is not a twin at all: it is ONE
+   DELEGATION, a call of csr.hpp's own
+   map_make_basic_inv_forest_edges_bijection over (the forest's rows,
+   the forest's node count).
 
 ## Merging upstream (for the author)
 
@@ -53,11 +59,15 @@ Route A (mechanical): copy `generic/mjz_lib/*` into String's
 hook), `0002` (`graph/algo.hpp`'s family includes) and `0003`
 (`byte_str/implace_string.hpp`'s missing `template` keyword — a
 conformance fix g++ 14 requires). Patch `0004` is the OPTIONAL
-design alternative: it folds the whole sixteen-member inverse family
-into `csr.hpp` (re-implementing the three historical members over the
-shared cores). If you take `0004`, do NOT copy `graph/inverse.hpp`
-and drop phis.hpp's include of it — the family needs exactly one
-carrier, not both.
+design alternative: it appends the whole family (the one core + the
+seventeen net-new members, verbatim from `inverse.hpp`) into
+`csr.hpp`. The three historical members are NOT rewritten by it
+(they keep their inlined bodies; folding each onto the shared core
+is a one-body-each rewrite upstream may take at merge time — the
+net-new members never touch them: the backward graph-taking member
+CALLS the historical bijection function as-is). If you take `0004`,
+do NOT copy `graph/inverse.hpp` and drop phis.hpp's include of it —
+the family needs exactly one carrier, not both.
 
 ## The in-tree plumbing (stays here, does not ride along)
 

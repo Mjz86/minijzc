@@ -31,45 +31,43 @@ namespace mjz::graph_ns {
 
 // THE INVERSE FAMILY -- how many ways are there to inverse a
 // relation? SIXTEEN, along three independent axes. csr.hpp ships the
-// three historical backward square members (names and byte behavior
-// intact); this header completes the family with the other thirteen:
+// three historical backward square members (make_basic_inv_forest,
+// map_make_basic_inv_forest_edges_data, map_make_basic_inv_forest_
+// edges_bijection -- names and byte behavior intact); this header
+// carries ONLY what csr.hpp does not:
 //
 //   * the UNIVERSE axis. SQUARE: rows and entries share one index
 //     space (node->node graphs) -- the output sizes itself by the ROW
 //     count. UNIVERSE: the relation is bipartite -- rows over one
 //     space, entries over another (phi placement: variable rows,
 //     block entries) -- the output universe is the ENTRY space,
-//     passed explicitly (the square sibling indexes out of bounds
-//     when the two spaces differ in size; that was the review bug
-//     that motivated the universe variant).
+//     passed explicitly (the square sibling sizes by the row count and
+//     indexes out of bounds when the two spaces differ).
 //
 //   * the FILL ORDER axis. BACKWARD (the classic CSR transpose
 //     idiom): counts become END offsets and the fill pre-decrements,
-//     so each row's entries land in DESCENDING source-row order --
-//     the order the original square members pinned, which clients key
-//     on. FORWARD: counts become BEGIN offsets and the fill walks
-//     cursors forward, so each row's entries land in ASCENDING
-//     source-row order -- the order the universe member pinned (the
-//     phi-placement transpose's emission order).
+//     so each row's entries land in DESCENDING source order -- what
+//     the historical members pin. FORWARD: counts become BEGIN
+//     offsets and the fill walks cursors up, so each row's entries
+//     land in ASCENDING source order (fn.preds' discipline -- the
+//     order a phi entry's identity is keyed on).
 //
-//   * the PAYLOAD axis. PLAIN: just the transposed forest. DATA: each
-//     source entry carries a payload (map_..._edges_data), transposed
-//     alongside. BIJECTION: each target slot records the LINEAR index
-//     of the source entry it came from (map_..._edges_bijection) --
-//     the edge bijection a client needs to follow an entry's payload
-//     or identity back to the source row. BOTH: data and bijection.
+//   * the PAYLOAD axis. PLAIN: the transposed forest. DATA: each
+//     source edge carries a payload, transposed alongside. BIJECTION:
+//     each target slot records the LINEAR index of the source edge it
+//     came from -- the map a client follows an inverse slot back to
+//     its edge with (and, inverted once, the map the SSA rename turns
+//     the succ-slot -> pred-entry question into a lookup with). BOTH.
 //
-//   2 universes x 2 fill orders x 4 payloads = 16 entry points:
-//     square:   make_basic_inv_forest                       (backward, plain --
-//     csr.hpp)
-//               map_make_basic_inv_forest_edges_data        (backward, data --
-//               csr.hpp) map_make_basic_inv_forest_edges_bijection   (backward,
-//               bij -- csr.hpp) map_make_basic_inv_forest_edges_data_bijection
-//               (backward, both)
-//               + the four _forward siblings
-//     universe: make_basic_inv_forest_universe              (forward, plain)
-//               + the _backward plain sibling, and the four
-//               data/bijection/both shapes in both orders
+//   2 universes x 2 fill orders x 4 payloads = 16: the backward
+//   square PLAIN/DATA/BIJECTION three are csr.hpp's own; the other
+//   thirteen live here.
+//
+//   PLUS the graph-taking members (hand the forest, get the inverse
+//   with the mapping -- the mirror of the make_inv / make_inv
+//   members csr.hpp recently added): make_inv_edges_bijection is ONE
+//   DELEGATION -- the backward square axis is csr.hpp's own function,
+//   called, not re-implemented; the forward siblings ride the core.
 //
 //   (Two related-but-different inverses live elsewhere and are NOT
 //   members of this family: range_bijective_inv inverts a
@@ -77,15 +75,33 @@ namespace mjz::graph_ns {
 //   inv_transform* members re-express a forest under a permutation of
 //   its own nodes -- both assume bijectivity, which a relation's
 //   transpose does not have.)
+//
+// THE ONE CORE: a transpose is count (the in-edges per target), then
+// offsets (BEGIN for the forward fill, END for the backward), then
+// the walk placing every source edge into its slot -- and only WHAT
+// HAPPENS AT A PLACED SLOT ever differed between the payload shapes.
+// So the core is TWO helpers -- inv_forest_open_ (count + offsets +
+// sizing) and inv_forest_fill_ (the walk + a per-slot place callback)
+// -- and every member is open, size its outputs, fill with a lambda
+// naming what its slots carry: plain = the empty lambda, data =
+// dret[rindex] = flat[e], bijection = bij[rindex] = e, both = both
+// lines. No payload has a walk of its own; the row-major DATA members
+// flatten their payloads once (one big array, the walk order) and
+// ride the same flat place the graph-taking members do.
 
-// the family's four cores, one per payload shape, each generic over
-// the fill order (the universe is a parameter: the square members
-// pass the row count, the universe members pass the entry-space size)
 namespace detail {
+
+// THE OPEN: count each target's in-edges, turn the counts into row
+// offsets (BEGIN offsets for the forward fill -- the fill cursors
+// walk UP from the row start; END offsets for the backward -- the
+// classic pre-decrement), and size the edges array. Forward fill
+// hands back a CURSOR COPY of the begin offsets to consume; backward
+// reuses the nodes_index itself (each pre-decrement finds the next
+// free slot), so the cursor copy comes back EMPTY and stays empty.
 template <version_t version_v, bool forward_fill_v>
-MJZ_CX_FN basic_forest_t<version_v, std::vector<uintlen_t>>
-make_inv_forest_impl_(const auto &range_of_range,
-                      uintlen_t node_count) noexcept {
+MJZ_CX_FN treversal_result_t<version_v>
+inv_forest_open_(const auto &range_of_range, uintlen_t node_count,
+                 std::vector<uintlen_t> &fill_cursors) noexcept {
   treversal_result_t<version_v> ret{};
   static_assert(requires() {
     { range_of_range } -> std::ranges::sized_range;
@@ -102,230 +118,118 @@ make_inv_forest_impl_(const auto &range_of_range,
     const uintlen_t range_sz = node_index;
     if constexpr (forward_fill_v) {
       node_index = accumulate; // counts -> BEGIN offsets (house state)
+      accumulate += range_sz;
     } else {
       accumulate += range_sz;
       node_index = accumulate; // counts -> END offsets (the classic)
     }
-    if constexpr (forward_fill_v) {
-      accumulate += range_sz;
-    }
   }
   ret.edges = std::vector<uintlen_t>(accumulate, 0);
-  std::vector<uintlen_t> fill_cursors =
-      forward_fill_v ? ret.nodes_index : std::vector<uintlen_t>{};
-  uintlen_t node_index{};
-  for (auto &&range : range_of_range) {
-    for (uintlen_t edge : range) {
-      if constexpr (forward_fill_v) {
-        ret.edges[fill_cursors[edge]++] = node_index;
-      } else {
-        ret.edges[--ret.nodes_index[edge]] = node_index;
-      }
-    }
-    node_index++;
+  if constexpr (forward_fill_v) {
+    fill_cursors = ret.nodes_index; // the cursors the fill walks up
   }
   return ret;
 }
 
-template <version_t version_v, bool forward_fill_v, typename T>
-MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<T>>
-make_inv_forest_data_impl_(const auto &range_of_range,
-                           auto &&range_of_edge_datas,
-                           uintlen_t node_count) noexcept {
-  pair_t<treversal_result_t<version_v>, std::vector<T>> ret_{};
-  auto &[ret, dret] = ret_;
-  static_assert(requires() {
-    { range_of_range } -> std::ranges::sized_range;
-  });
-  ret.nodes_index = std::vector<uintlen_t>(node_count, 0);
+// THE FILL, the one walk: visit the rows in order, place each source
+// edge into its target's slot (ret.edges[rindex] = the source row),
+// and fire place(rindex, node_index, edge_index) per PLACED SLOT --
+// rindex the slot the edge OWNS in its target's row, node_index the
+// source row, edge_index the LINEAR source-edge index (the bijection's
+// identity, and the flat-payload index of the data members).
+template <version_t version_v, bool forward_fill_v, class Place_fn>
+MJZ_CX_FN void inv_forest_fill_(treversal_result_t<version_v> &ret,
+                                const auto &range_of_range,
+                                std::vector<uintlen_t> &fill_cursors,
+                                Place_fn &&place) noexcept {
+  uintlen_t node_index{}, edge_index{};
   for (auto &&range : range_of_range) {
     for (uintlen_t edge : range) {
-      asserts(edge < node_count);
-      ret.nodes_index[edge]++;
-    }
-  }
-  uintlen_t accumulate{};
-  for (uintlen_t &node_index : ret.nodes_index) {
-    const uintlen_t range_sz = node_index;
-    if constexpr (forward_fill_v) {
-      node_index = accumulate;
-    } else {
-      accumulate += range_sz;
-      node_index = accumulate;
-    }
-    if constexpr (forward_fill_v) {
-      accumulate += range_sz;
-    }
-  }
-  ret.edges = std::vector<uintlen_t>(accumulate, 0);
-  dret = std::vector<T>(accumulate);
-  std::vector<uintlen_t> fill_cursors =
-      forward_fill_v ? ret.nodes_index : std::vector<uintlen_t>{};
-  uintlen_t node_index{};
-  auto itd = std::ranges::begin(range_of_edge_datas);
-  for (auto &&range : range_of_range) {
-    auto &&drange = *itd;
-    auto &&ititd = std::ranges::begin(drange);
-    for (uintlen_t edge : range) {
-      uintlen_t rindex;
-      if constexpr (forward_fill_v) {
-        rindex = fill_cursors[edge]++;
-      } else {
-        rindex = --ret.nodes_index[edge];
-      }
+      const uintlen_t rindex =
+          forward_fill_v ? fill_cursors[edge]++ : --ret.nodes_index[edge];
       ret.edges[rindex] = node_index;
-      dret[rindex] = std::ranges::iter_move(ititd);
-      (void)++ititd;
+      place(rindex, node_index, edge_index);
+      ++edge_index;
     }
-    node_index++;
-    (void)++itd;
+    ++node_index;
   }
-  return ret_;
 }
 
-template <version_t version_v, bool forward_fill_v>
-MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>>
-make_inv_forest_bij_impl_(const auto &range_of_range,
-                          uintlen_t node_count) noexcept {
-  pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>> ret_{};
-  auto &[ret, bijective_edge_map] = ret_;
-  static_assert(requires() {
-    { range_of_range } -> std::ranges::sized_range;
-  });
-  ret.nodes_index = std::vector<uintlen_t>(node_count, 0);
-  for (auto &&range : range_of_range) {
-    for (uintlen_t edge : range) {
-      asserts(edge < node_count);
-      ret.nodes_index[edge]++;
-    }
-  }
-  uintlen_t accumulate{};
-  for (uintlen_t &node_index : ret.nodes_index) {
-    const uintlen_t range_sz = node_index;
-    if constexpr (forward_fill_v) {
-      node_index = accumulate;
-    } else {
-      accumulate += range_sz;
-      node_index = accumulate;
-    }
-    if constexpr (forward_fill_v) {
-      accumulate += range_sz;
-    }
-  }
-  ret.edges = std::vector<uintlen_t>(accumulate, 0);
-  bijective_edge_map = std::vector<uintlen_t>(accumulate);
-  std::vector<uintlen_t> fill_cursors =
-      forward_fill_v ? ret.nodes_index : std::vector<uintlen_t>{};
-  uintlen_t node_index{};
-  uintlen_t edge_index{};
-  for (auto &&range : range_of_range) {
-    for (uintlen_t edge : range) {
-      uintlen_t rindex;
-      if constexpr (forward_fill_v) {
-        rindex = fill_cursors[edge]++;
-      } else {
-        rindex = --ret.nodes_index[edge];
-      }
-      ret.edges[rindex] = node_index;
-      bijective_edge_map[rindex] = edge_index++;
-    }
-    node_index++;
-  }
-  return ret_;
-}
-
-template <version_t version_v, bool forward_fill_v, typename T>
-MJZ_CX_FN pair_t<treversal_result_t<version_v>,
-                 pair_t<std::vector<T>, std::vector<uintlen_t>>>
-make_inv_forest_data_bij_impl_(const auto &range_of_range,
-                               auto &&range_of_edge_datas,
-                               uintlen_t node_count) noexcept {
-  pair_t<treversal_result_t<version_v>,
-         pair_t<std::vector<T>, std::vector<uintlen_t>>>
-      ret_{};
-  auto &[ret, outs] = ret_;
-  auto &[dret, bijective_edge_map] = outs;
-  static_assert(requires() {
-    { range_of_range } -> std::ranges::sized_range;
-  });
-  ret.nodes_index = std::vector<uintlen_t>(node_count, 0);
-  for (auto &&range : range_of_range) {
-    for (uintlen_t edge : range) {
-      asserts(edge < node_count);
-      ret.nodes_index[edge]++;
-    }
-  }
-  uintlen_t accumulate{};
-  for (uintlen_t &node_index : ret.nodes_index) {
-    const uintlen_t range_sz = node_index;
-    if constexpr (forward_fill_v) {
-      node_index = accumulate;
-    } else {
-      accumulate += range_sz;
-      node_index = accumulate;
-    }
-    if constexpr (forward_fill_v) {
-      accumulate += range_sz;
-    }
-  }
-  ret.edges = std::vector<uintlen_t>(accumulate, 0);
-  dret = std::vector<T>(accumulate);
-  bijective_edge_map = std::vector<uintlen_t>(accumulate);
-  std::vector<uintlen_t> fill_cursors =
-      forward_fill_v ? ret.nodes_index : std::vector<uintlen_t>{};
-  uintlen_t node_index{};
-  uintlen_t edge_index{};
-  auto itd = std::ranges::begin(range_of_edge_datas);
-  for (auto &&range : range_of_range) {
-    auto &&drange = *itd;
-    auto &&ititd = std::ranges::begin(drange);
-    for (uintlen_t edge : range) {
-      uintlen_t rindex;
-      if constexpr (forward_fill_v) {
-        rindex = fill_cursors[edge]++;
-      } else {
-        rindex = --ret.nodes_index[edge];
-      }
-      ret.edges[rindex] = node_index;
-      bijective_edge_map[rindex] = edge_index++;
-      dret[rindex] = std::ranges::iter_move(ititd);
-      (void)++ititd;
-    }
-    node_index++;
-    (void)++itd;
-  }
-  return ret_;
+// THE FLATTEN: a row-major payload range becomes one big array in
+// the WALK order (row b's j-th payload rides the j-th edge of row b,
+// i.e. flat edge_index), so every data member -- row-major or
+// graph-taking flat -- feeds the same place: dret[rindex] =
+// flat[edge_index]. One exact allocation instead of a per-row
+// payload cursor the walk would have to own.
+template <typename T>
+MJZ_CX_FN std::vector<T>
+flatten_edge_datas_(const auto &range_of_edge_datas) noexcept {
+  uintlen_t total{};
+  for (auto &&drange : range_of_edge_datas)
+    total += uintlen_t(std::ranges::size(drange));
+  std::vector<T> flat{};
+  flat.reserve(total);
+  for (auto &&drange : range_of_edge_datas)
+    flat.insert(flat.end(), std::ranges::begin(drange),
+                std::ranges::end(drange));
+  return flat;
 }
 } // namespace detail
 
 // ---- the SQUARE members (rows and entries share one index space) ----------
-// (the three historical backward ones -- plain, data, bijection --
-// stay in csr.hpp, byte behavior intact; the both-payload backward
-// sibling and the four _forward siblings live here)
+// (the three historical backward ones stay in csr.hpp, byte behavior
+// intact; the both-payload backward sibling and the four _forward
+// siblings live here)
 
 template <version_t version_v>
 MJZ_CX_FN basic_forest_t<version_v, std::vector<uintlen_t>>
 make_basic_inv_forest_forward(const auto &range_of_range) noexcept {
-  return detail::make_inv_forest_impl_<version_v, true>(
-      range_of_range, uintlen_t(std::ranges::size(range_of_range)));
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, uintlen_t(std::ranges::size(range_of_range)),
+      fill_cursors);
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
+  return ret;
 }
 
 template <version_t version_v, typename T>
 MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<T>>
 map_make_basic_inv_forest_edges_data_forward(
     const auto &range_of_range, auto &&range_of_edge_datas) noexcept {
-  return detail::make_inv_forest_data_impl_<version_v, true, T>(
-      range_of_range,
-      std::forward<decltype(range_of_edge_datas)>(range_of_edge_datas),
-      uintlen_t(std::ranges::size(range_of_range)));
+  const std::vector<T> flat =
+      detail::flatten_edge_datas_<T>(range_of_edge_datas);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, uintlen_t(std::ranges::size(range_of_range)),
+      fill_cursors);
+  std::vector<T> dret(ret.edges.size());
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [&dret, &flat](uintlen_t rindex, uintlen_t,
+                     uintlen_t edge_index) noexcept {
+        dret[rindex] = flat[edge_index];
+      });
+  return {std::move(ret), std::move(dret)};
 }
 
 template <version_t version_v>
 MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>>
 map_make_basic_inv_forest_edges_bijection_forward(
     const auto &range_of_range) noexcept {
-  return detail::make_inv_forest_bij_impl_<version_v, true>(
-      range_of_range, uintlen_t(std::ranges::size(range_of_range)));
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, uintlen_t(std::ranges::size(range_of_range)),
+      fill_cursors);
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [&bijective_edge_map](uintlen_t rindex, uintlen_t,
+                            uintlen_t edge_index) noexcept {
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), std::move(bijective_edge_map)};
 }
 
 template <version_t version_v, typename T>
@@ -333,10 +237,23 @@ MJZ_CX_FN pair_t<treversal_result_t<version_v>,
                  pair_t<std::vector<T>, std::vector<uintlen_t>>>
 map_make_basic_inv_forest_edges_data_bijection(
     const auto &range_of_range, auto &&range_of_edge_datas) noexcept {
-  return detail::make_inv_forest_data_bij_impl_<version_v, false, T>(
-      range_of_range,
-      std::forward<decltype(range_of_edge_datas)>(range_of_edge_datas),
-      uintlen_t(std::ranges::size(range_of_range)));
+  const std::vector<T> flat =
+      detail::flatten_edge_datas_<T>(range_of_edge_datas);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret =
+      detail::inv_forest_open_<version_v, false>(
+          range_of_range, uintlen_t(std::ranges::size(range_of_range)),
+          fill_cursors);
+  std::vector<T> dret(ret.edges.size());
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, false>(
+      ret, range_of_range, fill_cursors,
+      [&dret, &bijective_edge_map, &flat](uintlen_t rindex, uintlen_t,
+                                          uintlen_t edge_index) noexcept {
+        dret[rindex] = flat[edge_index];
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), {std::move(dret), std::move(bijective_edge_map)}};
 }
 
 template <version_t version_v, typename T>
@@ -344,10 +261,22 @@ MJZ_CX_FN pair_t<treversal_result_t<version_v>,
                  pair_t<std::vector<T>, std::vector<uintlen_t>>>
 map_make_basic_inv_forest_edges_data_bijection_forward(
     const auto &range_of_range, auto &&range_of_edge_datas) noexcept {
-  return detail::make_inv_forest_data_bij_impl_<version_v, true, T>(
-      range_of_range,
-      std::forward<decltype(range_of_edge_datas)>(range_of_edge_datas),
-      uintlen_t(std::ranges::size(range_of_range)));
+  const std::vector<T> flat =
+      detail::flatten_edge_datas_<T>(range_of_edge_datas);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, uintlen_t(std::ranges::size(range_of_range)),
+      fill_cursors);
+  std::vector<T> dret(ret.edges.size());
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [&dret, &bijective_edge_map, &flat](uintlen_t rindex, uintlen_t,
+                                          uintlen_t edge_index) noexcept {
+        dret[rindex] = flat[edge_index];
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), {std::move(dret), std::move(bijective_edge_map)}};
 }
 
 // ---- the UNIVERSE members (bipartite relations: rows over one space,
@@ -357,16 +286,27 @@ template <version_t version_v>
 MJZ_CX_FN basic_forest_t<version_v, std::vector<uintlen_t>>
 make_basic_inv_forest_universe(const auto &range_of_range,
                                uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_impl_<version_v, true>(range_of_range,
-                                                        node_count);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, node_count, fill_cursors);
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
+  return ret;
 }
 
 template <version_t version_v>
 MJZ_CX_FN basic_forest_t<version_v, std::vector<uintlen_t>>
 make_basic_inv_forest_universe_backward(const auto &range_of_range,
                                         uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_impl_<version_v, false>(range_of_range,
-                                                         node_count);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret =
+      detail::inv_forest_open_<version_v, false>(range_of_range, node_count,
+                                                 fill_cursors);
+  detail::inv_forest_fill_<version_v, false>(
+      ret, range_of_range, fill_cursors,
+      [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
+  return ret;
 }
 
 template <version_t version_v, typename T>
@@ -374,10 +314,19 @@ MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<T>>
 map_make_basic_inv_forest_edges_data_universe(const auto &range_of_range,
                                               auto &&range_of_edge_datas,
                                               uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_data_impl_<version_v, true, T>(
-      range_of_range,
-      std::forward<decltype(range_of_edge_datas)>(range_of_edge_datas),
-      node_count);
+  const std::vector<T> flat =
+      detail::flatten_edge_datas_<T>(range_of_edge_datas);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, node_count, fill_cursors);
+  std::vector<T> dret(ret.edges.size());
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [&dret, &flat](uintlen_t rindex, uintlen_t,
+                     uintlen_t edge_index) noexcept {
+        dret[rindex] = flat[edge_index];
+      });
+  return {std::move(ret), std::move(dret)};
 }
 
 template <version_t version_v, typename T>
@@ -385,26 +334,55 @@ MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<T>>
 map_make_basic_inv_forest_edges_data_universe_backward(
     const auto &range_of_range, auto &&range_of_edge_datas,
     uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_data_impl_<version_v, false, T>(
-      range_of_range,
-      std::forward<decltype(range_of_edge_datas)>(range_of_edge_datas),
-      node_count);
+  const std::vector<T> flat =
+      detail::flatten_edge_datas_<T>(range_of_edge_datas);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret =
+      detail::inv_forest_open_<version_v, false>(range_of_range, node_count,
+                                                 fill_cursors);
+  std::vector<T> dret(ret.edges.size());
+  detail::inv_forest_fill_<version_v, false>(
+      ret, range_of_range, fill_cursors,
+      [&dret, &flat](uintlen_t rindex, uintlen_t,
+                     uintlen_t edge_index) noexcept {
+        dret[rindex] = flat[edge_index];
+      });
+  return {std::move(ret), std::move(dret)};
 }
 
 template <version_t version_v>
 MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>>
 map_make_basic_inv_forest_edges_bijection_universe(
     const auto &range_of_range, uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_bij_impl_<version_v, true>(range_of_range,
-                                                            node_count);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, node_count, fill_cursors);
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [&bijective_edge_map](uintlen_t rindex, uintlen_t,
+                            uintlen_t edge_index) noexcept {
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), std::move(bijective_edge_map)};
 }
 
 template <version_t version_v>
 MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>>
 map_make_basic_inv_forest_edges_bijection_universe_backward(
     const auto &range_of_range, uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_bij_impl_<version_v, false>(range_of_range,
-                                                             node_count);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret =
+      detail::inv_forest_open_<version_v, false>(range_of_range, node_count,
+                                                 fill_cursors);
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, false>(
+      ret, range_of_range, fill_cursors,
+      [&bijective_edge_map](uintlen_t rindex, uintlen_t,
+                            uintlen_t edge_index) noexcept {
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), std::move(bijective_edge_map)};
 }
 
 template <version_t version_v, typename T>
@@ -413,10 +391,21 @@ MJZ_CX_FN pair_t<treversal_result_t<version_v>,
 map_make_basic_inv_forest_edges_data_bijection_universe(
     const auto &range_of_range, auto &&range_of_edge_datas,
     uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_data_bij_impl_<version_v, true, T>(
-      range_of_range,
-      std::forward<decltype(range_of_edge_datas)>(range_of_edge_datas),
-      node_count);
+  const std::vector<T> flat =
+      detail::flatten_edge_datas_<T>(range_of_edge_datas);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      range_of_range, node_count, fill_cursors);
+  std::vector<T> dret(ret.edges.size());
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, true>(
+      ret, range_of_range, fill_cursors,
+      [&dret, &bijective_edge_map, &flat](uintlen_t rindex, uintlen_t,
+                                          uintlen_t edge_index) noexcept {
+        dret[rindex] = flat[edge_index];
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), {std::move(dret), std::move(bijective_edge_map)}};
 }
 
 template <version_t version_v, typename T>
@@ -425,10 +414,121 @@ MJZ_CX_FN pair_t<treversal_result_t<version_v>,
 map_make_basic_inv_forest_edges_data_bijection_universe_backward(
     const auto &range_of_range, auto &&range_of_edge_datas,
     uintlen_t node_count) noexcept {
-  return detail::make_inv_forest_data_bij_impl_<version_v, false, T>(
-      range_of_range,
-      std::forward<decltype(range_of_edge_datas)>(range_of_edge_datas),
-      node_count);
+  const std::vector<T> flat =
+      detail::flatten_edge_datas_<T>(range_of_edge_datas);
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret =
+      detail::inv_forest_open_<version_v, false>(range_of_range, node_count,
+                                                 fill_cursors);
+  std::vector<T> dret(ret.edges.size());
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, false>(
+      ret, range_of_range, fill_cursors,
+      [&dret, &bijective_edge_map, &flat](uintlen_t rindex, uintlen_t,
+                                          uintlen_t edge_index) noexcept {
+        dret[rindex] = flat[edge_index];
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), {std::move(dret), std::move(bijective_edge_map)}};
+}
+
+// ---- the graph-taking members (round fourteen)
+// ------------------------------- THE MIRROR of the members csr.hpp recently
+// added: make_inv / make_inv transpose the graph itself (hand the forest, get
+// the inverse -- node_count defaults to the forest's own). These are the
+// mapping siblings the members do not carry -- the edge bijection
+// (and payloads) that let a client follow an inverse slot back to
+// the edge it came from. They cannot be MEMBERS without patching
+// upstream's class, so they are free functions over the graph, the
+// make_inv/make_inv spelling: _inv_ = backward fill, _finv_ =
+// forward fill (each target's slots in ASCENDING source order --
+// fn.preds' discipline, the order phi entry identity is keyed on).
+//
+// THE DELEGATION: the backward axis is csr.hpp's own code --
+// make_inv_edges_bijection is map_make_basic_inv_forest_edges_
+// bijection over (the forest's rows, the forest's node count), one
+// call, zero re-implementation. The forward siblings ride the one
+// core (csr.hpp ships nothing forward). Payloads are FLAT, riding
+// the graph's own edges array -- payload[i] belongs to edge i (edge
+// i = the j-th slot of row b, i = nodes_index[b] + j) -- the
+// CSR-native input. bij[inverse slot] = the LINEAR source edge
+// index, so a payload follow is a plain array read, and the map
+// inverted once (slot_of_edge) turns any edge -> slot question into
+// a lookup (the SSA rename's succ-slot -> pred-entry question).
+//
+//   make_inv_edges_bijection(forest) / make_finv_edges_bijection(forest)
+//   make_finv_edges_data(forest, payloads) /
+//   make_finv_edges_data_bijection(...)
+
+template <version_t version_v, class T_>
+MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>>
+make_inv_edges_bijection(const basic_forest_t<version_v, T_> &forest) noexcept {
+  // ONE DELEGATION: the backward square axis is csr.hpp's own
+  // function -- called here, not re-implemented (byte behavior is
+  // the historical member's by construction: it IS the member).
+  return map_make_basic_inv_forest_edges_bijection<version_v>(
+      forest.range(), forest.node_count());
+}
+
+template <version_t version_v, class T_>
+MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>>
+make_finv_edges_bijection(
+    const basic_forest_t<version_v, T_> &forest) noexcept {
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      forest.range(), forest.node_count(), fill_cursors);
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  detail::inv_forest_fill_<version_v, true>(
+      ret, forest.range(), fill_cursors,
+      [&bijective_edge_map](uintlen_t rindex, uintlen_t,
+                            uintlen_t edge_index) noexcept {
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), std::move(bijective_edge_map)};
+}
+
+template <version_t version_v, class T_, class R_>
+MJZ_CX_FN pair_t<treversal_result_t<version_v>,
+                 std::vector<std::ranges::range_value_t<R_>>>
+make_finv_edges_data(const basic_forest_t<version_v, T_> &forest,
+                     R_ &&payloads) noexcept {
+  using D = std::ranges::range_value_t<R_>;
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      forest.range(), forest.node_count(), fill_cursors);
+  std::vector<D> dret(ret.edges.size());
+  auto pit = std::ranges::begin(payloads);
+  detail::inv_forest_fill_<version_v, true>(
+      ret, forest.range(), fill_cursors,
+      [&dret, &pit](uintlen_t rindex, uintlen_t, uintlen_t) noexcept {
+        dret[rindex] = *pit;
+        (void)++pit;
+      });
+  return {std::move(ret), std::move(dret)};
+}
+
+template <version_t version_v, class T_, class R_>
+MJZ_CX_FN pair_t<
+    treversal_result_t<version_v>,
+    pair_t<std::vector<std::ranges::range_value_t<R_>>, std::vector<uintlen_t>>>
+make_finv_edges_data_bijection(const basic_forest_t<version_v, T_> &forest,
+                               R_ &&payloads) noexcept {
+  using D = std::ranges::range_value_t<R_>;
+  std::vector<uintlen_t> fill_cursors{};
+  treversal_result_t<version_v> ret = detail::inv_forest_open_<version_v, true>(
+      forest.range(), forest.node_count(), fill_cursors);
+  std::vector<D> dret(ret.edges.size());
+  std::vector<uintlen_t> bijective_edge_map(ret.edges.size());
+  auto pit = std::ranges::begin(payloads);
+  detail::inv_forest_fill_<version_v, true>(
+      ret, forest.range(), fill_cursors,
+      [&dret, &bijective_edge_map, &pit](uintlen_t rindex, uintlen_t,
+                                         uintlen_t edge_index) noexcept {
+        dret[rindex] = *pit;
+        (void)++pit;
+        bijective_edge_map[rindex] = edge_index;
+      });
+  return {std::move(ret), {std::move(dret), std::move(bijective_edge_map)}};
 }
 
 };     // namespace mjz::graph_ns

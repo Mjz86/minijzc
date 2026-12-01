@@ -1266,6 +1266,34 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     UT(row_is(pl2, 1, {0}), "placement: loop header gets var 0");
     UT(row_is(pl2, 0, {}) && row_is(pl2, 2, {}) && row_is(pl2, 3, {}),
        "placement: single-def var 1 places nothing");
+    // TWO multi-def vars placing at the SAME join: every var places,
+    // ascending -- the stamp transpose's fill pass must emit them all
+    // (the round-thirteen landmine: the fill reused the count pass's
+    // stamps, so only the LAST counting var emitted and the other
+    // counted slots kept their zero-init -- a phantom phi for var 0
+    // the loop corpus caught in the full pipeline)
+    {
+      const std::vector<std::vector<ulen>> diamond = {{1, 2}, {3}, {3}, {}};
+      auto A3d = an_of(diamond);
+      auto prs3d = preds_of(diamond);
+      auto pf3d = gns::make_basic_forest<V>(prs3d);
+      std::vector<std::vector<ulen>> defs3d = {{1, 2}, {1, 2}};
+      auto pl3d = ssa_ns::calculate_phi_placements<V>(A3d.df, pf3d, defs3d);
+      UT(row_is(pl3d, 3, {0, 1}),
+         "placement: BOTH multi-def vars place at the join, ascending");
+      UT(row_is(pl3d, 0, {}) && row_is(pl3d, 1, {}) && row_is(pl3d, 2, {}),
+         "placement: no phis outside the two-var join");
+      const std::vector<std::vector<ulen>> loop3v = {
+          {1}, {2, 4}, {1, 3}, {2}, {2}};
+      auto A3l = an_of(loop3v);
+      auto prs3l = preds_of(loop3v);
+      auto pf3l = gns::make_basic_forest<V>(prs3l);
+      std::vector<std::vector<ulen>> defs3l = {{0, 2}, {0, 3}, {0, 4}};
+      auto pl3l = ssa_ns::calculate_phi_placements<V>(A3l.df, pf3l, defs3l);
+      UT(row_is(pl3l, 1, {0, 1, 2}),
+         "placement: THREE loop-carried vars all place at the header, "
+         "ascending");
+    }
   }
   // 16b. renaming on the diamond: reaching defs, the classic
   // stack-depth-at-push ordinals, both phi entries seeded per edge
@@ -1281,7 +1309,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
                                                  {{ssa_def_v, 0, 1}},
                                                  {{ssa_def_v, 0, 2}},
                                                  {{ssa_use_v, 0, 3}}};
-    auto R = ssa_ns::rename_ssa<V>(1, 4, A.dom_tree, sf, pf, pl, evs);
+    auto R = ssa_ns::rename_ssa<V>(1, 4, A.idom, sf, pl, evs);
     UT(R.visit_order.size() == 4 && R.visit_order[0] == 0,
        "rename: dom-tree pre-order from block 0, all blocks");
     UT(R.reaching_def[3] == 4, "rename: the join's use reads the phi");
@@ -1312,7 +1340,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     auto pl = ssa_ns::calculate_phi_placements<V>(A.df, pf, defs);
     std::vector<std::vector<ssa_event_t>> evs = {
         {}, {{ssa_use_v, 0, 0}}, {{ssa_def_v, 0, 1}, {ssa_def_v, 0, 2}}, {}};
-    auto R = ssa_ns::rename_ssa<V>(1, 3, A.dom_tree, sf, pf, pl, evs);
+    auto R = ssa_ns::rename_ssa<V>(1, 3, A.idom, sf, pl, evs);
     UT(R.reaching_def[0] == 3, "rename: header use reads the phi");
     UT(R.phi_entry_pred[R.phi_entry_begin[0] + 0] == 0 &&
            R.phi_entry_def[R.phi_entry_begin[0] + 0] == ssa_none_v,
@@ -1337,7 +1365,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     UT(row_is(pl, 4, {0}), "n-ary: the 3-pred join places the phi");
     std::vector<std::vector<ssa_event_t>> evs = {
         {}, {{ssa_def_v, 0, 0}}, {{ssa_def_v, 0, 1}}, {}, {{ssa_use_v, 0, 2}}};
-    auto R = ssa_ns::rename_ssa<V>(1, 3, A.dom_tree, sf, pf, pl, evs);
+    auto R = ssa_ns::rename_ssa<V>(1, 3, A.idom, sf, pl, evs);
     UT(R.phi_entry_begin[1] - R.phi_entry_begin[0] == 3,
        "n-ary: the phi record has THREE entries");
     UT(R.phi_entry_pred[R.phi_entry_begin[0] + 0] == 1 &&
@@ -1352,10 +1380,15 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     UT(R.reaching_def[2] == 3, "n-ary: the join's use reads the phi");
   }
   // 16e. duplicate pred rows (cbr X X) mixed into an N-ary join: the
-  // row [0,0,2] has arity 3 with block 0 twice; only the LAST slot of
-  // the repeated pred is seeded -- the adapters' lowering rule pins
-  // to it. (A pure [0,0] block, by contrast, is its pred's dominated
-  // child: empty frontier, no phi at all -- the dup is one real edge.)
+  // row [0,0,2] has arity 3 with block 0 twice; EVERY repeated-edge
+  // slot is seeded, deterministically -- the edge bijection gives the
+  // i-th succ slot of 0 targeting 1 the i-th 0-slot of the pred row, so
+  // BOTH dup slots carry block 0's end-of-block value (the old
+  // last-match search seeded only the last and left the earlier dup
+  // slots unseeded; the adapters' a/t-then-b2/f lowering therefore
+  // writes BOTH arms now). (A pure [0,0] block, by contrast, is its
+  // pred's dominated child: empty frontier, no phi at all -- the dup
+  // is one real edge.)
   {
     const std::vector<std::vector<ulen>> dup = {{1, 1, 2}, {}, {1}};
     auto A = an_of(dup);
@@ -1367,14 +1400,15 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     UT(row_is(pl, 1, {0}), "dup-pred: the [0,0,2] join places the phi");
     std::vector<std::vector<ssa_event_t>> evs = {
         {{ssa_def_v, 0, 0}}, {{ssa_use_v, 0, 2}}, {{ssa_def_v, 0, 1}}};
-    auto R = ssa_ns::rename_ssa<V>(1, 3, A.dom_tree, sf, pf, pl, evs);
+    auto R = ssa_ns::rename_ssa<V>(1, 3, A.idom, sf, pl, evs);
     UT(R.phi_entry_begin[1] - R.phi_entry_begin[0] == 3,
        "dup-pred: the phi record has 3 entries (dups count)");
-    UT(R.phi_entry_pred[R.phi_entry_begin[0] + 0] == ssa_none_v,
-       "dup-pred: the FIRST slot of the repeated pred stays unseeded");
+    UT(R.phi_entry_pred[R.phi_entry_begin[0] + 0] == 0 &&
+           R.phi_entry_def[R.phi_entry_begin[0] + 0] == 0,
+       "dup-pred: the FIRST slot of the repeated pred carries its value");
     UT(R.phi_entry_pred[R.phi_entry_begin[0] + 1] == 0 &&
            R.phi_entry_def[R.phi_entry_begin[0] + 1] == 0,
-       "dup-pred: the LAST slot of the repeated pred carries its value");
+       "dup-pred: the SECOND dup slot carries it too (deterministic)");
     UT(R.phi_entry_pred[R.phi_entry_begin[0] + 2] == 2 &&
            R.phi_entry_def[R.phi_entry_begin[0] + 2] == 1,
        "dup-pred: the third edge is block 2's, carrying its def");
@@ -1506,7 +1540,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     auto sf3 = gns::make_basic_forest<V>(ecyc);
     std::vector<std::vector<ssa_event_t>> evs3 = {
         {}, {{ssa_def_v, 0, 0}}, {{ssa_use_v, 0, 1}}};
-    auto R3 = ssa_ns::rename_ssa<V>(1, 2, A3.dom_tree, sf3, pf3, inv3, evs3);
+    auto R3 = ssa_ns::rename_ssa<V>(1, 2, A3.idom, sf3, inv3, evs3);
     UT(R3.phi_block.size() == 1 && R3.phi_block[0] == 0 && R3.phi_var[0] == 0,
        "arity-1: the phi record lives at the entry, var 0");
     UT(R3.phi_entry_begin[1] - R3.phi_entry_begin[0] == 1,
@@ -1534,6 +1568,164 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
         std::vector<std::vector<ulen>>{{4}, {0, 4}}, 5);
     UT(row_is(uni2, 0, {1}) && row_is(uni2, 4, {0, 1}),
        "universe: entries beyond the row count (the square trap)");
+  }
+  // 16j. MULTI-ENTRY: two idom-self roots, each subtree renamed with
+  // FRESH stacks -- a def under root A never reaches a use under root
+  // B (the virtual-root model), the join's phi reads each region's own
+  // end-of-block value, and the roots walk ASCENDING
+  {
+    const std::vector<std::vector<ulen>> succs = {{1}, {2}, {}, {4}, {2}};
+    auto prs = preds_of(succs);
+    auto sf = gns::make_basic_forest<V>(succs);
+    auto pf = gns::make_basic_forest<V>(prs);
+    auto pl = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{}, {}, {0}, {}, {}});
+    // idom is data here: entries 0 and 3, the join under region A
+    const std::vector<ulen> idom = {0, 0, 0, 3, 3};
+    std::vector<std::vector<ssa_event_t>> evs = {
+        {{ssa_def_v, 0, 0}},
+        {{ssa_def_v, 0, 1}},
+        {{ssa_use_v, 0, 4}, {ssa_use_v, 0, 5}},
+        {{ssa_def_v, 0, 2}},
+        {{ssa_def_v, 0, 3}}};
+    auto R = ssa_ns::rename_ssa<V>(1, 6, idom, sf, pl, evs);
+    UT(R.visit_order.size() == 5 && R.visit_order[0] == 0 &&
+           R.visit_order[3] == 3,
+       "multi-entry: BOTH idom-self roots walked, ascending");
+    UT(R.reaching_def[4] == 6 && R.reaching_def[5] == 6,
+       "multi-entry: the join reads the phi (site 6)");
+    UT(R.def_ordinal[1] == 1,
+       "multi-entry: region A's second def is version 1 (sibling "
+       "isolation inside the region)");
+    UT(R.def_ordinal[2] == 0 && R.def_ordinal[3] == 1,
+       "multi-entry: root B's defs start at version 0 -- FRESH stacks "
+       "(no leak from root A's region)");
+    UT(R.phi_entry_pred[R.phi_entry_begin[0] + 0] == 1 &&
+           R.phi_entry_def[R.phi_entry_begin[0] + 0] == 1,
+       "multi-entry: phi slot 0 = region A's arm value");
+    UT(R.phi_entry_pred[R.phi_entry_begin[0] + 1] == 4 &&
+           R.phi_entry_def[R.phi_entry_begin[0] + 1] == 3,
+       "multi-entry: phi slot 1 = region B's arm value");
+  }
+  // 16k. 0 IS NOT NECESSARILY AN ENTRY: the entry sits at block 2, and
+  // an idom-NONE block (0) is never walked at all -- its events keep
+  // their pre-SSA state, and the phi entry for its edge stays
+  // (NONE, NONE), exactly the interval kernel's own root discipline
+  {
+    const std::vector<std::vector<ulen>> succs = {{1}, {3}, {1}, {}};
+    auto prs = preds_of(succs);
+    auto sf = gns::make_basic_forest<V>(succs);
+    auto pl = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{}, {0}, {}, {}});
+    // entry 2 dominates 1 and 3; block 0 is dead (idom NONE)
+    const std::vector<ulen> idom = {ssa_none_v, 2, 2, 1};
+    std::vector<std::vector<ssa_event_t>> evs = {{{ssa_def_v, 0, 2}},
+                                                 {{ssa_use_v, 0, 3}},
+                                                 {{ssa_def_v, 0, 0}},
+                                                 {{ssa_def_v, 0, 1}}};
+    auto R = ssa_ns::rename_ssa<V>(1, 4, idom, sf, pl, evs);
+    UT(R.visit_order.size() == 3 && R.visit_order[0] == 2 &&
+           R.visit_order[1] == 1 && R.visit_order[2] == 3,
+       "no-zero-entry: the walk starts at the idom-self entry (2), "
+       "never at 0");
+    UT(R.def_ordinal[2] == ssa_none_v,
+       "no-zero-entry: the dead block's site is never processed");
+    UT(R.reaching_def[3] == 4,
+       "no-zero-entry: block 1's use reads the phi (site 4)");
+    UT(R.phi_entry_pred[R.phi_entry_begin[0] + 0] == ssa_none_v &&
+           R.phi_entry_def[R.phi_entry_begin[0] + 0] == ssa_none_v,
+       "no-zero-entry: the dead pred's phi slot stays (NONE, NONE)");
+    UT(R.phi_entry_pred[R.phi_entry_begin[0] + 1] == 2 &&
+           R.phi_entry_def[R.phi_entry_begin[0] + 1] == 0,
+       "no-zero-entry: the entry's edge carries the entry's def");
+    UT(R.def_ordinal[1] == 2,
+       "no-zero-entry: block 3's def is version 2 (entry def + phi)");
+  }
+  // 16l. the inverse family's GRAPH-TAKING sextet: hand the forest,
+  // get the inverse WITH the edge map -- the mirror of the members
+  // upstream recently added (make_inv / make_inv). The bijection is a
+  // permutation whose payloads follow the flat edges array, the
+  // backward sibling matches the historical member byte-for-byte, and
+  // duplicate edges stay deterministic (the i-th repeated edge owns
+  // the i-th duplicate slot)
+  {
+    const std::vector<std::vector<ulen>> rows = {{1, 2, 1}, {0, 3}, {3, 3}, {}};
+    auto f = gns::make_basic_forest<V>(rows);
+    std::vector<ulen> payloads{};
+    for (ulen i = 0; i < f.edges.size(); ++i)
+      payloads.push_back(7 * i + 3); // payload[i] rides edge i
+    // backward: the forest matches the historical member exactly
+    {
+      auto [inv, bij] = gns::make_inv_edges_bijection<V>(f);
+      const auto member = gns::make_basic_inv_forest<V>(rows);
+      bool eq =
+          inv.nodes_index == member.nodes_index && inv.edges == member.edges;
+      UT(eq, "graph-inv: backward forest == the historical member's");
+      std::vector<char> seen(f.edges.size(), 0);
+      bool perm = bij.size() == f.edges.size();
+      for (ulen i = 0; i < bij.size(); ++i)
+        if (bij[i] < f.edges.size() && !seen[bij[i]])
+          seen[bij[i]] = 1;
+        else
+          perm = false;
+      UT(perm, "graph-inv: the bijection is a permutation of the edge space");
+      bool consistent = true;
+      for (ulen i = 0; i < bij.size(); ++i)
+        consistent &= f.get_edge_from(bij[i]) == inv.edges[i];
+      UT(consistent,
+         "graph-inv: slot i's source edge's row == the forest's slot");
+    }
+    // forward: rows ascending, matching the universe discipline on the
+    // same node count, and the flat payloads ride along (data +
+    // bijection both)
+    {
+      auto [invf, bijf] = gns::make_finv_edges_bijection<V>(f);
+      const auto wantf =
+          gns::make_basic_inv_forest_universe<V>(rows, ulen(rows.size()));
+      UT(invf.nodes_index == wantf.nodes_index && invf.edges == wantf.edges,
+         "graph-inv: forward forest == the forward-fill discipline");
+      auto invd_ret = gns::make_finv_edges_data_bijection<V>(f, payloads);
+      auto &invd = invd_ret.first;
+      auto &dd = invd_ret.second.first;
+      auto &bijd = invd_ret.second.second;
+      UT(invd.nodes_index == invf.nodes_index && invd.edges == invf.edges,
+         "graph-inv: the data sibling lands the same forest");
+      bool pay = true, bijeq = true;
+      for (ulen i = 0; i < dd.size(); ++i) {
+        pay &= dd[i] == payloads[bijf[i]];
+        bijeq &= bijd[i] == bijf[i];
+      }
+      UT(pay, "graph-inv: each slot carries its source edge's payload");
+      UT(bijeq, "graph-inv: the data sibling's map matches the plain one");
+      // the payload reference, spelled out: row b's j-th edge's payload
+      // lands in target rows[b][j]'s row, source-ascending
+      std::vector<std::vector<ulen>> want_pay(rows.size());
+      for (ulen b = 0; b < rows.size(); ++b)
+        for (ulen j = 0; j < rows[b].size(); ++j)
+          want_pay[rows[b][j]].push_back(payloads[f.nodes_index[b] + j]);
+      bool refs = true;
+      for (ulen e = 0; e < rows.size(); ++e) {
+        refs &= invd.nodes_index[e] + want_pay[e].size() ==
+                (e + 1 < rows.size() ? invd.nodes_index[e + 1]
+                                     : ulen(invd.edges.size()));
+        for (ulen j = 0; j < want_pay[e].size() && refs; ++j)
+          refs &= dd[invd.nodes_index[e] + j] == want_pay[e][j];
+      }
+      UT(refs, "graph-inv: the payload rows match the spelled-out "
+               "reference");
+    }
+    // duplicates: the i-th repeated edge owns the i-th duplicate slot
+    // (occurrence order, ascending -- deterministic)
+    {
+      const std::vector<std::vector<ulen>> dup = {{1, 1}, {}};
+      auto fd = gns::make_basic_forest<V>(dup);
+      auto [inv, bij] = gns::make_finv_edges_bijection<V>(fd);
+      UT(inv.edges.size() == 2 && inv.edges[0] == 0 && inv.edges[1] == 0,
+         "graph-inv: both duplicate edges transpose into row 1");
+      UT(bij[0] == 0 && bij[1] == 1,
+         "graph-inv: the i-th repeated edge owns the i-th dup slot "
+         "(slot order, deterministic)");
+    }
   }
 }
 

@@ -205,9 +205,12 @@ g++ and clang++ spell the constexpr budget differently; CMake maps it
 Plain g++ still works, both modes:
 
 ```sh
+# clang++ -std=c++20 -O2 -DMJZ_MULTI_CPP -I. -Isrc -I C:\Users\Mehdi\Documents\code_projects\generic_string_class\mjz_lib/* -c src/tu/*.cpp  
 g++ -std=c++20 -O2 -I. -Isrc -I mjz_lib main.cpp -o minijz           # single TU
 g++ -std=c++20 -O2 -DMJZ_MULTI_CPP -I. -Isrc -I mjz_lib -c src/tu/*.cpp && g++ *.o -o minijz
 ```
+
+
 
 ## Windows toolchains (the "nmake" trap, fixed)
 
@@ -1782,3 +1785,122 @@ tce_self and both drivers; 745 -> 365 lines.
   header), includes 538/538, audit table regenerated identically,
   kernel fuzz 30000 all 60 components 0 fails, e2e fuzz 800 clean,
   stress ALL PASS, bugrepros 10/10.
+
+## 20. checkpoint 36: argpromo decomposed + the report-fold dedup (the code-quality continuation, round twelve) — DONE
+
+The queue's next monolith, `opt_argpromo` (415 lines), got the
+tce_merge round-eleven treatment: a 51-line driver stating the phase
+list plus `argpromo_impl.hpp`, the support layer — the budgets
+(ARG_BODY_CAP / ARG_ELEMS_CAP / ARG_GROWTH_CAP + ARG_EL_NAMES),
+`ApRW` (a pending call-site rewrite), `ApCtx` (the pass context), and
+the phases in exactly the monolith's order: `ap_resolve_len` (the
+copy-chain resolution to a constant-length Alloc),
+`ap_callee_ok` (the gates), `ap_fresh_table` (defiG + the greatest
+fixpoint of provably-new allocations), `ap_param_indices` (the
+constant-index set S), `ap_fresh_uses_ok`, `ap_sort_indices` (the
+original's insertion sort, verbatim), `ap_resolve_sites` (the
+per-caller defmaps + the len > max(S) gate), `ap_build_clone` (the
+permutation mp, the names, the Load-to-Copy body rewrite, the fns
+push + the rws fill), `ap_decide` (the p-loop: ONE parameter per fn; a
+growth-gate miss falls through to the NEXT parameter — a smaller S
+may still fit), `ap_apply_rewrites` (the f-ascending / i-DESCENDING
+materialization of the 2k [Const; nt Load] pairs in the
+audit-observable new_anon_vreg order, the call reshape + retarget).
+argpromo.hpp: 415 -> 106 lines; the def_const forwarding lambda died
+in the split (direct `ipa_def_const` calls).
+
+* **the round's dedup pass** (per-round protocol; the tool recreated
+  after the sandbox recycle — window 8/10/12 over src/): ONE accepted
+  dedup — cli_run.hpp and demo.hpp carried the same verbatim 14-line
+  report-totals fold (sum_ostats + the ssa/opt/destroyed instr counts
+  and the ssa/destroy stats) feeding different printf report bodies;
+  lifted as `ProgTotals` + `sum_prog_totals` (program.hpp declares,
+  printers_impl.hpp defines, the sum_ostats treatment), the printf
+  REPORTS stay at the sites (their counter lists differ). Every other
+  cross-file hit is an on-record rejection (bc_defs/instr opcode
+  mirror, emit_c cmp_txt vs instr bname, deadargs/icf walk openings,
+  divmagic/ifconv seeding prologue, divmagic/reassoc rebuild tails);
+  the same-file regions in fuzz_graphs/fuzz_kernels/fuzz_run/
+  cx_tours are the fuzz corpus's per-entry templates (template cost,
+  not algorithmic twins) — on record this round. Side effect: the
+  argpromo/fnspec driver-prologue twin no longer matches at window 8
+  (the driver's census phrasing changed with the split).
+* **the landmine the first draft hit** (caught by the header-order
+  gate, NOT by the 146-run parity — the multi-TU build never walks
+  this path): in the header-only build program.hpp ->
+  compile_impl.hpp -> printers.hpp -> printers_impl.hpp circles BACK
+  into the still-incomplete program.hpp, so every name
+  printers_impl.hpp needs must be declared ABOVE the compile_impl
+  include — `ProgTotals` initially sat below it and broke every
+  standalone-header compile. Fixed (moved above the include; the
+  contract comment documents the circle). Recorded in CONTINUE.md
+  next to the UsCtx lesson.
+* **the verification**: 146 parity runs byte-identical (first try on
+  the split itself), fuzz windows 1-300 + 20000-20300 identical
+  modulo timing, selftest 208/208, units 6482/6482, header order
+  125/125 + umbrella (the new impl header), includes 561/561, audit
+  table regenerated identically, kernel fuzz 30000 all 60 components
+  0 fails, e2e fuzz 800 clean, stress ALL PASS, bugrepros 10/10, cx
+  check 1 compiled (the header-only path), format clean tree-wide on
+  clang-format 16.0.6 (pip-installed this session). Measurement note:
+  the freshly-cloned ckpt-35 tree measures 124 headers / 557 includes
+  by the committed scripts — the previously-ledgered 118/538 do not
+  reproduce on this tree; the round's ledger records what the gates
+  actually measure.
+
+## 21. checkpoint 37: the table-driven SSA complexity sweep (the code-quality continuation, round thirteen) — DONE
+
+The user's directive: in the generic SSA's rename function,
+precompute the bijection of the inverse-graph edges to the edges so
+the rename loop never searches (making duplicate edges
+deterministic), then sweep the same style — one big reserved array
+instead of many little ones — through the other parts.
+
+* **the edge bijection** (graph/ssa.hpp, rename_ssa): one big array,
+  slot_entry[e] = the pred-row entry succ slot e OWNS in its target's
+  positional row, built by one fill pass (b ascending, slots in slot
+  order — the forward-fill inverse discipline). The seeding walk's
+  per-slot pred-row scan becomes O(1); duplicate edges are
+  DETERMINISTIC (the i-th repeated edge seeds the i-th dup slot —
+  the old last-match search seeded only the last, leaving the
+  2-slot Phi lowering's a/t at the placeholder's NONE: a half-seeded
+  phi). Unit test 16e + the kernel fuzz's reference walk and path
+  verifier pin the every-dup-slot rule.
+* **the version-stack arena** (graph/ssa.hpp, rename_ssa): one big
+  array of pushes {var, site, prev} with head[v]/depth[v] tables —
+  the arena IS the undo log; the var_count per-var stacks and the
+  separate undo vector die.
+* **the flat placement rows + the stamp** (ir/ssa_generic.hpp): the
+  policy wrapper's nb little rows + the make_basic_forest copy step
+  die for a count-prefix-fill build straight into the CSR; the
+  per-(block, var) duplicate scan dies by a stamp (O(1) reset
+  between vars, consumed at the fill).
+* **the An hub goes flat** (opt/analysis/an.hpp): analyze()'s
+  adjs/prs — 2*nb little vectors rebuilt between EVERY driver
+  round — die: fs is the count-fill CSR from fn's succ slots, fp
+  is fs.make_inv(), ssa_construct's pred_rows come straight from
+  fn.preds, and its event stream is ONE flat arena.
+* **the shared store + adoption**: flat_rows_t (ir/instr.hpp) — one
+  arena + row begins + spans, three allocations regardless of the
+  row count. Adopted by ssa_construct, mem2reg (X.evs and X.sdefs
+  count-filled from (slot, block) pairs; m2r_place's prs/scs die:
+  X.succ_rows = A.fs, X.pred_rows = make_basic_forest(fn.preds)),
+  dse, and ldelim. Gather orders byte-identical, only the storage
+  changed.
+* **the round's dedup pass**: windows 8/10/12 over src/ — every
+  cross-file hit re-triaged and rejected on the standing record;
+  NEW on record: ssa_generic's two-pass count-then-fill openings
+  (161-168 == 185-192, the discipline's own parallel proof, not a
+  twin; dissolves at window 10). The round's audit produced THE
+  FLAT-ROWS BACKLOG (20+ remaining many-little-vectors sites,
+  sccp/dce first) — CONTINUE.md carries the queue.
+* **the verification**: parity 146/146 byte-identical (the audit
+  corpus never places a phi at a cbr-both-arms join — the one
+  observable the bijection can change; the new dup rule is pinned
+  by the unit test and the kernel fuzz either way), fuzz windows
+  1-300 + 20000-20300 identical modulo timing, selftest 208/208,
+  units 6482/6482, demo 206/206, header order + umbrella, includes,
+  audit table regenerated identically, kernel fuzz 30000 all 60
+  components 0 fails, e2e fuzz 800 clean, stress ALL PASS,
+  bugrepros 10/10, cx check compiled, format clean tree-wide
+  (clang-format 16.0.6, pip).

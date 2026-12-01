@@ -178,16 +178,20 @@ struct M2RCtx {
   bool any_lift{}, any_dead{};       // the classification summary
   uint32_t total_slots{};            // the pseudo-variable universe
   std::vector<uint32_t> slot_base{}; // alloc id -> first slot
-  std::vector<std::vector<ulen>> sdefs{}; // slot -> def blocks
+  // slot -> def blocks, ONE BIG ARRAY (count-fill) + its row views
+  // (round thirteen; the total_slots little vectors died)
+  flat_rows_t<ulen> sdefs_store{};
+  std::vector<std::span<const ulen>> sdefs{};
   gns::treversal_result_t<V> placement{}; // block-major slot phis
   gns::treversal_result_t<V> pred_rows{}; // the CFG CSR pair
   gns::treversal_result_t<V> succ_rows{}; // (positional/slot order)
   std::vector<uint32_t> phi_ord_base{};   // block -> phi ordinal
   uint32_t total_phis{};
-  std::vector<uint32_t> init_vreg{};    // slot -> the Const-0 vreg
-  std::vector<uint32_t> init_slot_of{}; // vreg -> slot (reverse map)
-  std::vector<std::vector<ssa_ns::ssa_event_t>> evs{}; // the streams
-  std::vector<uint32_t> site_begin{};                  // block -> first site id
+  std::vector<uint32_t> init_vreg{};            // slot -> the Const-0 vreg
+  std::vector<uint32_t> init_slot_of{};         // vreg -> slot (reverse map)
+  flat_rows_t<ssa_ns::ssa_event_t> evs_store{}; // the streams: ONE arena
+  std::vector<std::span<const ssa_ns::ssa_event_t>> evs{}; // row views
+  std::vector<uint32_t> site_begin{};     // block -> first site id
   std::vector<uint32_t> site_init_vreg{}; // site -> pre-minted vreg
   uint32_t n_sites{};
   ssa_ns::ssa_renaming_t<V> R{}; // the kernel's renaming tables
@@ -416,8 +420,14 @@ constexpr void m2r_slot_tables(Fn &fn, M2RCtx &X) {
         next += (uint32_t)X.cls[id].len;
       }
   }
-  // def blocks per slot: the Alloc block (init) + each Store's block
-  X.sdefs.assign(X.total_slots, {});
+  // def blocks per slot, ONE BIG ARRAY (the count-fill discipline):
+  // (slot, block) pairs in the old emission order -- every lifted slot's
+  // Alloc block first (the id-major walk is slot-ascending), then each
+  // lifted Store's block in code order -- then one counting pass, the
+  // prefix, one cursor fill. The total_slots little vectors die; each
+  // row's content and order are byte-identical (row = [alloc block,
+  // store blocks in code order], exactly the old push sequence).
+  std::vector<std::pair<uint32_t, uint32_t>> sd{};
   {
     std::vector<uint32_t> alloc_block(AI.nallocs, NONE);
     for (uint32_t b = 0; b < nb; ++b)
@@ -429,34 +439,45 @@ constexpr void m2r_slot_tables(Fn &fn, M2RCtx &X) {
     for (uint32_t id = 0; id < AI.nallocs; ++id)
       if (X.cls[id].lift)
         for (val_t j = 0; j < X.cls[id].len; ++j)
-          X.sdefs[X.slot_base[id] + (uint32_t)j].push_back(alloc_block[id]);
+          sd.emplace_back((uint32_t)(X.slot_base[id] + (uint32_t)j),
+                          alloc_block[id]);
     for (uint32_t b = 0; b < nb; ++b)
       for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
         const Instr &I = fn.code[i];
         if (I.k == K::Store && I.a < nv && AI.single[I.a] != NONE &&
             X.cls[AI.single[I.a]].lift)
-          X.sdefs[X.slot_base[AI.single[I.a]] + (uint32_t)X.kv[I.b2]].push_back(
+          sd.emplace_back(
+              (uint32_t)(X.slot_base[AI.single[I.a]] + (uint32_t)X.kv[I.b2]),
               b);
       }
   }
+  X.sdefs_store.begins.assign(X.total_slots + 1, 0);
+  for (const auto &p : sd)
+    ++X.sdefs_store.begins[p.first + 1];
+  for (uint32_t s = 0; s < X.total_slots; ++s)
+    X.sdefs_store.begins[s + 1] += X.sdefs_store.begins[s];
+  X.sdefs_store.arena.assign(sd.size(), 0);
+  {
+    std::vector<uintlen_t> cur(X.sdefs_store.begins.begin(),
+                               X.sdefs_store.begins.end() - 1);
+    for (const auto &p : sd)
+      X.sdefs_store.arena[cur[p.first]++] = p.second;
+  }
+  X.sdefs = X.sdefs_store.rows();
 }
 
 // ---- place: the kernel's phi placement -------------------------------------
 // The pred rows are POSITIONAL with fn.preds' order -- the phi entries'
 // edge identity -- and the succ rows keep SLOT order for seeding.
+// ONE copy of the analysis's own CSR succs (A.fs: built from fn's
+// succ0/succ1 slots by the same ascending walk this pass once hand-
+// rolled into scs) and the POSITIONAL pred rows verbatim from fn.preds:
+// the 2*nb little prs/scs row vectors die (round thirteen); the pair's
+// content is byte-identical by construction.
 constexpr void m2r_place(Fn &fn, M2RCtx &X) {
   const uint32_t nb = X.nb;
-  std::vector<std::vector<ulen>> prs(nb), scs(nb);
-  for (uint32_t b = 0; b < nb; ++b) {
-    for (uint32_t p : fn.preds[b])
-      prs[b].push_back(p);
-    if (fn.succ0(b) != NONE)
-      scs[b].push_back(fn.succ0(b));
-    if (fn.succ1(b) != NONE)
-      scs[b].push_back(fn.succ1(b));
-  }
-  X.pred_rows = gns::make_basic_forest<V>(prs);
-  X.succ_rows = gns::make_basic_forest<V>(scs);
+  X.succ_rows = X.A.fs;
+  X.pred_rows = gns::make_basic_forest<V>(fn.preds);
   X.placement =
       ssa_ns::calculate_phi_placements<V>(X.A.df, X.pred_rows, X.sdefs);
   auto phis_at = X.placement.range();
@@ -539,13 +560,14 @@ constexpr void m2r_gather_events(Fn &fn, M2RCtx &X) {
   // USE of its slot; a lifted Store is a DEF (its fresh vreg is minted
   // at the replay). Site ids are dense in this enumeration; the gather
   // and the apply re-derive them by the same rule.
-  X.evs.assign(nb, {});
+  X.evs_store = {}; // ONE arena, nb rows (round thirteen's flat_rows_t)
   X.site_begin.assign(nb, 0);
   X.site_init_vreg.clear();
   X.site_init_vreg.reserve(64);
   {
     uint32_t site = 0;
     for (uint32_t b = 0; b < nb; ++b) {
+      X.evs_store.begin_row(); // block b's row begins here
       X.site_begin[b] = site;
       for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
         const Instr &I = fn.code[i];
@@ -553,26 +575,26 @@ constexpr void m2r_gather_events(Fn &fn, M2RCtx &X) {
           continue; // slot-phi placeholders: kernel-synthesized defs
         if (I.k == K::Const && I.dst != NONE && I.dst < X.init_slot_of.size() &&
             X.init_slot_of[I.dst] != NONE) {
-          X.evs[b].push_back({.kind = ssa_ns::ssa_def_v,
-                              .var = X.init_slot_of[I.dst],
-                              .site = site});
+          X.evs_store.push({.kind = ssa_ns::ssa_def_v,
+                            .var = X.init_slot_of[I.dst],
+                            .site = site});
           X.site_init_vreg.push_back(X.init_vreg[X.init_slot_of[I.dst]]);
           ++site;
         } else if (I.k == K::Load) {
           uint32_t h = (I.a != NONE && I.a < nv) ? AI.single[I.a] : NONE;
           if (h != NONE && X.cls[h].lift) {
-            X.evs[b].push_back({.kind = ssa_ns::ssa_use_v,
-                                .var = X.slot_base[h] + (uint32_t)X.kv[I.b2],
-                                .site = site});
+            X.evs_store.push({.kind = ssa_ns::ssa_use_v,
+                              .var = X.slot_base[h] + (uint32_t)X.kv[I.b2],
+                              .site = site});
             X.site_init_vreg.push_back(NONE);
             ++site;
           }
         } else if (I.k == K::Store) {
           uint32_t h = (I.a != NONE && I.a < nv) ? AI.single[I.a] : NONE;
           if (h != NONE && X.cls[h].lift) {
-            X.evs[b].push_back({.kind = ssa_ns::ssa_def_v,
-                                .var = X.slot_base[h] + (uint32_t)X.kv[I.b2],
-                                .site = site});
+            X.evs_store.push({.kind = ssa_ns::ssa_def_v,
+                              .var = X.slot_base[h] + (uint32_t)X.kv[I.b2],
+                              .site = site});
             X.site_init_vreg.push_back(NONE);
             ++site;
           }
@@ -581,13 +603,14 @@ constexpr void m2r_gather_events(Fn &fn, M2RCtx &X) {
     }
   }
   X.n_sites = (uint32_t)X.site_init_vreg.size();
+  X.evs = X.evs_store.rows(); // the spans over the one arena
 }
 
 // ---- rename: the kernel's walk + the defensive visited check ---------------
 constexpr bool m2r_rename(M2RCtx &X) {
   const uint32_t nb = X.nb;
-  X.R = ssa_ns::rename_ssa<V>(X.total_slots, X.n_sites, X.A.dom_tree,
-                              X.succ_rows, X.pred_rows, X.placement, X.evs);
+  X.R = ssa_ns::rename_ssa<V>(X.total_slots, X.n_sites, X.A.idom, X.succ_rows,
+                              X.placement, X.evs);
   // defensive: a lifted Load with no reaching def (cannot happen -- the
   // dominance pre-check above guarantees non-empty stacks)
   {

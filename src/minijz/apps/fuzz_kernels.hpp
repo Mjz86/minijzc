@@ -336,6 +336,61 @@ static void fz_forests(std::mt19937_64 &rng, KzRec &R) {
       eq = (r[j] == wuni[e][j]);
     R.ok(eq, "universe: transpose over the entry space, ascending rows");
   }
+  // the GRAPH-TAKING mapping layer: hand the forest, get the inverse
+  // WITH the edge map (the mirror of the members upstream recently
+  // added). The bijection is a permutation whose payloads follow the
+  // flat edges array; backward matches the historical member exactly;
+  // forward matches the ascending discipline; duplicates are
+  // deterministic (the i-th repeated edge owns the i-th dup slot)
+  {
+    auto [inv, bij] = gns::make_inv_edges_bijection<V>(f);
+    const auto memb = gns::make_basic_inv_forest<V>(rows);
+    bool same = inv.nodes_index == memb.nodes_index && inv.edges == memb.edges;
+    R.ok(same, "graph-inv: backward forest == the historical member's");
+    std::vector<char> seen(f.edges.size(), 0);
+    bool perm = bij.size() == f.edges.size();
+    for (ulen i = 0; i < bij.size(); ++i)
+      if (bij[i] < f.edges.size() && !seen[bij[i]])
+        seen[bij[i]] = 1;
+      else
+        perm = false;
+    R.ok(perm, "graph-inv: the bijection is a permutation of the edges");
+    bool consistent = true;
+    for (ulen i = 0; i < bij.size(); ++i)
+      consistent &= f.get_edge_from(bij[i]) == inv.edges[i];
+    R.ok(consistent, "graph-inv: slot i names its source edge's row");
+    auto [invf, bijf] = gns::make_finv_edges_bijection<V>(f);
+    auto wf = gns::make_basic_inv_forest_universe<V>(rows, n);
+    R.ok(invf.nodes_index == wf.nodes_index && invf.edges == wf.edges,
+         "graph-inv: forward forest == the ascending discipline");
+    // the flat payloads: payload[i] rides edge i, lands in its target's
+    // row in source-ascending order -- the spelled-out reference
+    std::vector<ulen> payloads(f.edges.size(), 0);
+    for (ulen i = 0; i < f.edges.size(); ++i)
+      payloads[i] = 5 * i + 1;
+    auto invd_ret = gns::make_finv_edges_data_bijection<V>(f, payloads);
+    auto &invd = invd_ret.first;
+    auto &dd = invd_ret.second.first;
+    auto &bijd = invd_ret.second.second;
+    R.ok(invd.nodes_index == invf.nodes_index && invd.edges == invf.edges,
+         "graph-inv: the data sibling lands the same forest");
+    bool bijeq = true;
+    for (ulen i = 0; i < bijd.size(); ++i)
+      bijeq &= bijd[i] == bijf[i];
+    R.ok(bijeq, "graph-inv: the data sibling's map matches the plain one");
+    std::vector<std::vector<ulen>> wpay(n);
+    for (ulen b = 0; b < n; ++b)
+      for (ulen j = 0; j < rows[b].size(); ++j)
+        wpay[rows[b][j]].push_back(payloads[f.nodes_index[b] + j]);
+    bool pay = true;
+    for (ulen e = 0; e < n && pay; ++e) {
+      auto r = invd.range()[e];
+      pay &= ulen(r.size()) == wpay[e].size();
+      for (ulen j = 0; j < wpay[e].size() && pay; ++j)
+        pay &= dd[invd.nodes_index[e] + j] == wpay[e][j];
+    }
+    R.ok(pay, "graph-inv: payload rows match the spelled-out reference");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -494,14 +549,14 @@ struct KzRenRef {
       phi_entry_pred{}, phi_entry_def{};
 };
 static KzRenRef
-kz_rename_ref(ulen nvars, ulen nsites,
+kz_rename_ref(ulen nvars, ulen nsites, const std::vector<ulen> &idom,
               const std::vector<std::vector<ulen>> &dom_rows,
               const std::vector<std::vector<ulen>> &succ_rows,
               const std::vector<std::vector<ulen>> &pred_rows,
               const std::vector<std::vector<ulen>> &phi_rows,
               const std::vector<std::vector<ssa_ns::ssa_event_t>> &evs) {
   using namespace ssa_ns;
-  const ulen nb = ulen(dom_rows.size());
+  const ulen nb = ulen(idom.size());
   KzRenRef t{};
   ulen n_phis = 0, n_entries = 0;
   std::vector<ulen> ord_base(nb, 0);
@@ -547,17 +602,28 @@ kz_rename_ref(ulen nvars, ulen nsites,
         undo.push_back(ev.var);
       }
     }
+    // seed successor phis, the edge bijection in REFERENCE form: the
+    // i-th succ slot of b targeting s owns the i-th b-slot of s's
+    // positional pred row (occurrence counting, left-to-right over the
+    // row) -- every repeated edge seeds its OWN slot, deterministically
+    // (the kernel's slot_entry table is the same bijection precomputed;
+    // this walk spells it out slot by slot)
+    std::vector<ulen> occ(nb, 0); // per-target occurrence cursors
     for (ulen s : succ_rows[b]) {
       if (s >= nb)
         continue;
+      const ulen seen = occ[s]++;
+      ulen entry = ssa_none_v, cnt = 0;
+      for (ulen j = 0; j < pred_rows[s].size() && entry == ssa_none_v; ++j)
+        if (pred_rows[s][j] == b) {
+          if (cnt == seen)
+            entry = j; // the seen-th b-slot, ascending
+          ++cnt;
+        }
+      if (entry == ssa_none_v)
+        continue; // inconsistent input: cannot happen (preds derived)
       for (ulen pi = 0; pi < phi_rows[s].size(); ++pi) {
         const ulen phi = ord_base[s] + pi, v = t.phi_var[phi];
-        ulen entry = ssa_none_v;
-        for (ulen j = 0; j < pred_rows[s].size(); ++j)
-          if (pred_rows[s][j] == b)
-            entry = j; // the LAST slot of a repeated pred wins
-        if (entry == ssa_none_v)
-          continue;
         const ulen at = t.phi_entry_begin[phi] + entry;
         t.phi_entry_pred[at] = b;
         t.phi_entry_def[at] = stacks[v].empty() ? ssa_none_v : stacks[v].back();
@@ -570,8 +636,13 @@ kz_rename_ref(ulen nvars, ulen nsites,
       undo.pop_back();
     }
   };
-  if (nb)
-    walk(0);
+  // the kernel's root discipline, spelled out: EVERY idom-self node is
+  // a dominator-tree root and starts a fresh walk (ascending); idom-NONE
+  // nodes (the analysis never reached them) are never walked at all --
+  // no hardcoded entry 0, no single-entry assumption
+  for (ulen root = 0; root < nb; ++root)
+    if (idom[root] == root)
+      walk(root);
   return t;
 }
 
@@ -623,23 +694,54 @@ static void fz_rename(std::mt19937_64 &rng, KzRec &R) {
     phi_p[b].assign(p.begin(), p.end());
   }
   // (a) the kernel vs the recursive reference, bit-for-bit, both ways
-  auto K1 =
-      ssa_ns::rename_ssa<V>(nvars, nsites, C.dom_tree, C.fs, C.pf, wrap, evs);
-  KzRenRef r1 =
-      kz_rename_ref(nvars, nsites, dom_rows, C.succs, C.preds, phi_w, evs);
+  // (the kernel derives its own positional pred rows from C.fs --
+  // the same C.preds discipline, by construction)
+  auto K1 = ssa_ns::rename_ssa<V>(nvars, nsites, C.idom, C.fs, wrap, evs);
+  KzRenRef r1 = kz_rename_ref(nvars, nsites, C.idom, dom_rows, C.succs, C.preds,
+                              phi_w, evs);
   R.ok(kz_ren_eq(K1, r1), "rename: tables match the recursive walk (wrap)");
-  auto K2 = ssa_ns::rename_ssa<V>(nvars, nsites, C.dom_tree, C.fs, C.pf,
-                                  pureinv, evs);
-  KzRenRef r2 =
-      kz_rename_ref(nvars, nsites, dom_rows, C.succs, C.preds, phi_p, evs);
+  auto K2 = ssa_ns::rename_ssa<V>(nvars, nsites, C.idom, C.fs, pureinv, evs);
+  KzRenRef r2 = kz_rename_ref(nvars, nsites, C.idom, dom_rows, C.succs, C.preds,
+                              phi_p, evs);
   R.ok(kz_ren_eq(K2, r2), "rename: tables match the recursive walk (pure)");
+  // (a2) the SYNTHETIC MULTI-ROOT: relabel one dominated block (or one
+  // idom-NONE dead block) as a second idom-self entry -- the CFG stays
+  // put, idom is data. The kernel must walk BOTH roots' subtrees with
+  // fresh stacks and match the reference doing the same; walking an
+  // ex-NONE node also exercises the seeds its succ edges now make
+  bool relabeled = false;
+  std::vector<ulen> idom2 = C.idom;
+  for (ulen b = 1; b < nb && !relabeled; ++b)
+    if (C.idom[b] == 0) { // a child of the entry: split the tree
+      idom2[b] = b;
+      relabeled = true;
+    }
+  if (!relabeled)
+    for (ulen b = 1; b < nb && !relabeled; ++b)
+      if (C.idom[b] == kz_none()) { // a dead block: make it a root
+        idom2[b] = b;
+        relabeled = true;
+      }
+  if (relabeled) {
+    auto dom2 = gns::make_dominator_forest_given_dominators<V>(idom2);
+    std::vector<std::vector<ulen>> dom_rows2(nb);
+    for (ulen b = 0; b < nb; ++b) {
+      auto dch = dom2.range()[b];
+      dom_rows2[b].assign(dch.begin(), dch.end());
+    }
+    auto K3 = ssa_ns::rename_ssa<V>(nvars, nsites, idom2, C.fs, wrap, evs);
+    KzRenRef r3 = kz_rename_ref(nvars, nsites, idom2, dom_rows2, C.succs,
+                                C.preds, phi_w, evs);
+    R.ok(kz_ren_eq(K3, r3), "rename: synthetic second entry -- fresh "
+                            "stacks, both roots walked");
+  }
   // (b) the SEMANTIC verifier: walk random paths, carry the value of
   // every var (the site of its last def along the path, phis included),
   // and demand the kernel's fixed tables agree everywhere:
   //   * a use's reaching_def is the value the path carries
-  //   * crossing edge p->b, the phi entries at b for pred p carry the
-  //     END-OF-p value (the last matching slot; earlier dup slots stay
-  //     unseeded -- the hand-rolled rule, pinned)
+  //   * crossing edge p->b, EVERY phi entry at b for a p-slot carries
+  //     the END-OF-p value -- duplicate edges seed their own duplicate
+  //     slots (the bijection), so all of p's slots agree
   // Minimal-superset placement (the pure relation) makes this a theorem;
   // the walk is the proof-by-random-paths half.
   const int paths = 6;
@@ -664,28 +766,19 @@ static void fz_rename(std::mt19937_64 &rng, KzRec &R) {
       const ulen s = C.succs[b][kz_pick(rng, ulen(C.succs[b].size()))];
       if (s >= nb)
         break;
-      // edge checks: every phi at s that reads a var v must have the
-      // end-of-b value in the LAST slot naming b, none in earlier dups
+      // edge checks: every phi at s that reads a var v must carry the
+      // end-of-b value in EVERY slot naming b (dup slots included --
+      // the bijection seeds them all, deterministically)
       for (ulen p2 = 0; p2 < K2.phi_block.size(); ++p2) {
         if (K2.phi_block[p2] != s)
           continue;
         const ulen v = K2.phi_var[p2];
-        ulen last = ssa_ns::ssa_none_v;
         for (ulen j = 0; j < C.preds[s].size(); ++j)
-          if (C.preds[s][j] == b)
-            last = j;
-        if (last == ssa_ns::ssa_none_v)
-          continue; // inconsistent input: cannot happen (preds derived)
-        for (ulen j = 0; j < C.preds[s].size(); ++j)
-          if (C.preds[s][j] == b && j != last) {
+          if (C.preds[s][j] == b) {
             const ulen at = K2.phi_entry_begin[p2] + j;
-            R.ok(K2.phi_entry_pred[at] == ssa_ns::ssa_none_v &&
-                     K2.phi_entry_def[at] == ssa_ns::ssa_none_v,
-                 "rename: dup-pred slots before the last stay unseeded");
+            R.ok(K2.phi_entry_pred[at] == b && K2.phi_entry_def[at] == end[v],
+                 "rename: every dup slot carries the end-of-pred value");
           }
-        const ulen at = K2.phi_entry_begin[p2] + last;
-        R.ok(K2.phi_entry_pred[at] == b && K2.phi_entry_def[at] == end[v],
-             "rename: the phi arg carries the end-of-pred value");
       }
       val = end;
       b = s;
