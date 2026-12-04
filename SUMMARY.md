@@ -1,3 +1,121 @@
+# SUMMARY — checkpoint 39: the String fix branch vendored, everything
+# refactored onto the new lib
+
+The user's directive: "pull mjz86/minijzc and use the string fix branch
+and refactor everything to use new lib". Four commits, one theme: the
+vendored String clone moves from upstream main to the FIX branch
+(the graph kernel families, the ssa opt/destruct modules, the renamed
+division-magic API, the constexpr cmdline parser), and every consumer
+adopts the new contracts. The zip protocol is unchanged (BOTH .git
+directories ride in the archive).
+
+## 0. The landmine this round opened with: the baseline was NOT green
+
+A fresh clone + hand-written Makefile + selftest FAILED out of the box:
+ssa.rename seed 235 fails AND the process corrupts the heap at exit
+("free(): invalid next size"). ASAN pinned it: a heap-buffer-overflow
+WRITE in generic/mjz_lib/graph/ssa.hpp:283 — commit 559b857's
+bijection rewrite seeded the CURRENT block's phis
+(phis_block_ord[b]) instead of the SUCCESSOR's (phis_block_ord[s]) —
+so phi entries were never seeded for their own block, and the writes
+landed at wrong phis' slots (in-bounds corruption) or past the arrays.
+The compiler's phi lowering (an.hpp / mem2reg_impl) reads those tables,
+so the corruption rode into real pipelines: the pre-fix binary FAILS
+its own cx checks (FAIL[56], the full-pipeline check) that the fixed
+binary passes. The one-token fix (b → s) turned the whole battery
+green (selftest 208, units 6507, e2e fuzz 0, stress, kernel fuzz
+600x60). PARITY NOTE: the ckpt-38 "146 byte-identical" was
+bug-vs-bug — both sides equally corrupted; the fix re-baselines (89
+of 146 corpus runs change, all toward the correct tables). Commit
+6dd9cc9.
+
+## 1. The vendored clone moves to the fix branch (commit d40d267)
+
+* **the ssa.hpp NAME COLLISION**: the fix branch took the "ssa.hpp"
+  name for its own graph_ns phi-placement module, so this repo's
+  ssa_ns renaming kernel (a DIFFERENT, complementary module) would be
+  silently SKIPPED by the shared MJZ_SRC_GRAPH_ssa_FILE_ guard (fix's
+  module comes in first via alllib_import). Renamed
+  generic/mjz_lib/graph/ssa.hpp → **ssa_rename.hpp** (guard renamed,
+  merge-patch 0002 + graph_lib.hpp follow).
+* **the csr.hpp contract change**: the fix branch's historical inverse
+  members fill FORWARD now (ascending rows; main's pre-decrement fill
+  produced descending) and map_make_basic_inv_forest_edges_bijection's
+  default map is EDGE-INDEXED (bij[edge] = the slot it owns; the
+  slot-indexed form is the same function's inverse_to_normal=true
+  mode). The generic family's delegation inherits upstream's
+  contract; its doc comment spells it. The kernel fuzz + unit checks
+  that pinned main's discipline now pin the fix branch's.
+* **PARITY HELD BYTE-IDENTICAL** across the switch (146 runs, 0
+  mismatches): the pipeline's own pred rows come from the generic
+  family's forward members, so upstream's discipline change never
+  reaches the compiler's outputs.
+
+## 2. The refactor onto the new lib's APIs (commit 0fe385d)
+
+* **THE MAINS TAKE main_args_t** (the fix branch's (argc, argv)
+  replacement, mjz_lib/cmdline.hpp): tu/main.cpp and main.cpp now
+  write int minijz_cli_main(mjz::cmdline_ns::main_args_t) and MJZ_MAIN
+  generates the real main(). A second bridge joins alllib_import.hpp:
+  src/mjz_lib/cmdline_import.hpp probes the same four clone
+  homes/layouts, so the CLI front gets the parser without paying for
+  the graph/big-number half (the chain reaches no threads module, so
+  no atomic_ref shim).
+* **parse_cli walks the type-safe token stream**: string_view tokens
+  via main_args_t::operator[], and every numeric option converts
+  through mjz::cmdline_ns::try_from_ascii — checked: overflow, trailing
+  junk and '-' on unsigned are REPORTED errors now ("--fuzz=abc: bad
+  value", exit 2) where atol silently gave 0 and strtoull wrapped
+  around. --opt-diff=FN[:PASS] splits its own grammar first (the
+  FN:PASS form keeps working, FN checked). The walk mirrors the old
+  argv loop exactly — options and the input file still interleave (the
+  stress battery runs 'minijz f.mjz --check-all -O3', the saved repro
+  flags put the file first), so the lib's typed-spec parse() engine (a
+  bare token ENDS the options) deliberately does NOT drive this
+  grammar; -O0..3/-h/-e/-o keep their short forms, every error message
+  and exit code is byte-for-byte the old ones.
+* **divmagic_of calls make_division_magic** (the fix branch's
+  named-struct api) instead of the historical
+  get_devide_inverse_and_shift tuple: magic_multiplier /
+  fraction_shift by name; the Granlund-Montgomery certificate math is
+  unchanged.
+
+## 3. Upstream integration, BOTH repos
+
+String's origin/fix moved mid-session (the owner pushed our
+session-2 cmdline work back, reformatted: b116376 + a9015d1). Merged
+in the String repo (de0db4f — upstream's formatting wins; uintN
+auto-merged to upstream layout + our additive tuple protocol), then
+pulled into the vendored clone (aa76cab after the String session
+docs). minijzc's own upstream did not move. The battery re-verified
+green on the merged clone (selftest 208/0, kernel fuzz 0 fails,
+parity 146/146 byte-identical) — and the String repo's own tests too
+(main2 exit 0, graph_tests 10 suites + fuzz 0 fails, div_magic_main
+ALL PROBES PASSED).
+
+## Verification (the full battery, on the final merged tree)
+
+selftest 208/0 · demo 206/0 · units 6507/0 · e2e fuzz 200 0
+mismatches · kernel fuzz 300x60 0 fails · stress ALL PASS · bugrepros
+all pass (-O3 and --disable=scctco) · header order 125 + umbrella ·
+include portability 562/562 (+ the new bridge) · audit regen identical
+· fuzz parity windows 1-300 + 20000-20300 OK · parity vs the
+pre-refactor binary BYTE-IDENTICAL (146 runs) · single-TU build green
+· clang-format 16.0.6 clean · dup_scan 8/10/12: no new twins (the two
+bridge ladders = the include-probe pattern's own shape, rejected on
+record).
+
+## Commits
+
+* 6dd9cc9 "fix rename_ssa's successor-phi seeding" (the b → s typo
+  from 559b857 + the OOB proof)
+* d40d267 "vendor the String FIX branch" (the ssa_rename rename, the
+  csr contract adoption, the check updates)
+* 0fe385d "refactor onto the new lib's apis" (main_args_t mains,
+  cmdline_import.hpp, try_from_ascii CLI, make_division_magic)
+
+---
+
 # SUMMARY — checkpoint 38: the inverse-family delegation refactor
 
 One theme this session, the user's review of the last round: the

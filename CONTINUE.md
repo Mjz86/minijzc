@@ -1,17 +1,18 @@
-# CONTINUE — next steps after checkpoint 38 (the inverse-family
-# delegation refactor)
+# CONTINUE — next steps after checkpoint 39 (the String fix-branch
+# adoption + the new-lib refactor)
 
-Read SUMMARY.md (same zip root) first. The main repo is THREE
-commits ahead of origin/main (round twelve + thirteen + this round's
-tip; GitHub main
-already carries the full checkpoint-35 history; the local round commits
-stay unpushed, the standing rule); the vendored String clone sits
-PRISTINE on upstream `main` (fresh clone at cf19e10, three commits
-past the ce6ea95 the ckpt-35 ledger recorded — upstream moved; the
-clone itself is unmodified, which is the requirement), and every
-mjz_lib addition this repo carries lives in `generic/`
-written-as-if-in-mjz_lib (merge route: `generic/README.md`). This
-file is the resume manual.
+Read SUMMARY.md (same zip root) first. The main repo is FOUR commits
+ahead of origin/main (the rename_ssa repair + the fix-branch adoption
++ the new-lib refactor + this round's docs; the standing rule: local
+round commits stay unpushed). The vendored String clone now sits on
+the FIX branch at `mjz_lib` (tip aa76cab = upstream a9015d1 merged
+with our session-2 work via de0db4f + the String session docs — the
+merge and the docs are UNPUSHED, so a fresh GitHub clone of String
+does NOT carry them: restore the vendored clone from THIS zip's
+mjz_lib/.git, or re-clone and redo the merge), and every mjz_lib
+addition this repo carries still lives in `generic/` written-as-if-
+in-mjz_lib (merge route: `generic/README.md` — note the ssa.hpp →
+ssa_rename.hpp rename recorded there). This file is the resume manual.
 
 ## THE PER-ROUND PROTOCOL (the user's directive, ckpt 33)
 
@@ -32,6 +33,70 @@ it here — not just before commits:
    mjz_lib kernel inventory for what the new code needs.
 4. **Record**: the round's accepted + rejected dedups land in this
    file's ledger (the section below) with the verification numbers.
+
+## What checkpoint 39 shipped: the String fix branch + the new-lib refactor
+
+The user's directive: "pull mjz86/minijzc and use the string fix branch
+and refactor everything to use new lib". Four commits:
+
+* **THE LANDMINE (6dd9cc9)**: the fresh-clone baseline was NOT green —
+  ssa.rename seed 235 failed AND the heap corrupted at exit. ASAN
+  proved a heap-buffer-overflow WRITE in generic ssa.hpp:283: commit
+  559b857's bijection rewrite seeded the CURRENT block's phis
+  (phis_block_ord[b]) instead of the SUCCESSOR's (phis_block_ord[s]).
+  The one-token fix (b → s) + the ASAN proof; the ckpt-38 "parity 146
+  byte-identical" was bug-vs-bug (both sides equally corrupted) — the
+  fix re-baselines (89/146 corpus runs change, toward the CORRECT
+  tables; the pre-fix binary even failed its own cx checks).
+* **THE FIX-BRANCH VENDITION (d40d267)**: mjz_lib moves main@cf19e10 →
+  fix. (a) generic ssa.hpp → ssa_rename.hpp + guard rename (the fix
+  branch took the ssa.hpp name for its own graph_ns phi-placement
+  module; the shared guard would silently SKIP our ssa_ns kernel);
+  (b) the csr.hpp contract adopted: the historical inverse members fill
+  FORWARD (ascending rows) and map_..._bijection's default map is
+  EDGE-INDEXED (bij[edge] = the slot it owns) — the delegation's doc
+  comment + the kernel/unit checks now pin the new discipline;
+  (c) PARITY HELD BYTE-IDENTICAL across the switch (the pipeline's own
+  pred rows come from the generic family's forward members).
+* **THE REFACTOR (0fe385d)**: (a) the mains take
+  mjz::cmdline_ns::main_args_t (MJZ_MAIN generates the real main) via
+  the new src/mjz_lib/cmdline_import.hpp bridge (the same four-home
+  __has_include probe as alllib_import.hpp; no atomic_ref shim — the
+  cmdline chain reaches no threads module); (b) parse_cli walks the
+  token stream with every numeric conversion through
+  try_from_ascii (checked: overflow/junk/'-'-on-unsigned are errors
+  now; --opt-diff=FN[:PASS] splits its own grammar first); the walk
+  keeps the options-anywhere grammar (the lib's typed-spec parse()
+  engine would END the options at the file token — the stress battery
+  and the saved repro flags depend on interleaving) and every error
+  message/exit code is byte-for-byte the old ones; (c) divmagic_of
+  calls make_division_magic (named members magic_multiplier /
+  fraction_shift; the certificate math unchanged).
+* **UPSTREAM, BOTH REPOS**: String's origin/fix moved mid-session (the
+  owner pushed our session-2 cmdline work back, reformatted) — merged
+  in the String repo (de0db4f) + docs (aa76cab), pulled into the
+  vendored clone. minijzc's upstream did not move. Full battery green
+  on the merged tree, String's own tests too (main2 exit 0 — run with
+  stdin CLOSED, its exit handler cin.get()s; graph_tests 10 suites +
+  fuzz 0 fails; div_magic_main all probes).
+
+Dedup pass (protocol step): dup_scan.py recreated after the sandbox
+recycle (the ckpt-36 spec) and run at windows 8/10/12 over src/ and
+src/mjz_lib/ — every hit re-triaged against the standing record: the
+divmagic/reassoc rebuild tails, the fuzz corpus's per-entry templates
+(kz_cfg/df_sets prologues, check-template shapes, the BFS/DFS
+reference root scans), deadargs/icf walk openings — all standing
+rejections; NEW on record: the two bridge ladders (alllib_import.hpp +
+cmdline_import.hpp) are the include-probe pattern's own shape (every
+line differs: filename + error text) — template cost, not a hoistable
+twin. No new twins from the round's code.
+
+Verification: selftest 208/0, demo 206/0, units 6507/0, e2e fuzz 200
+0 mismatches, kernel fuzz 300x60 0 fails, stress all pass, bugrepros
+all pass, header order 125 + umbrella, include portability 562/562
+(+ the new bridge), audit regen identical, fuzz parity windows 1-300
++ 20000-20300 OK, parity vs the pre-refactor binary BYTE-IDENTICAL
+(146 runs), single-TU build green, clang-format 16.0.6 clean.
 
 ## What checkpoint 38 shipped: the inverse-family delegation refactor (round fifteen)
 
@@ -285,6 +350,12 @@ paren_expr). Net -60 lines.
 
 ## Rejected dedups (the reasons on record)
 
+- **the two bridge ladders** (ckpt 39): src/mjz_lib/alllib_import.hpp
+  + cmdline_import.hpp both carry the four-home __has_include probe —
+  the include-probe pattern's own shape (every line differs: the
+  filename + the error text); hoisting into an include-generating
+  macro would trade 8 readable lines for preprocessor indirection.
+  Template cost, not a twin.
 - **the fuzz corpus's per-entry templates** (ckpt 36): the same-file
   regions in fuzz_graphs/fuzz_kernels/fuzz_run/cx_tours are the
   corpus generators' entry blocks sharing the check-template shape by
@@ -333,31 +404,40 @@ paren_expr). Net -60 lines.
    this checkpoint; re-baseline the committed fuzz_parity.sh windows
    after any new pass fires.
 
-## Build in a recycled sandbox (the ckpt-36 fresh-clone recipe)
+## Build in a recycled sandbox (the ckpt-39 fresh-clone recipe)
 
 This session started from a FRESH GitHub clone (no build tree, no
 cmake on PATH, no scripts/ outside the repo, no mjz_lib):
-1) clone both repos and put the String clone IN-REPO (the zip
-   protocol wants its .git in the archive; /mjz_lib is gitignored so
-   status stays clean):
+1) clone both repos and put the String clone IN-REPO on the FIX
+   branch (the zip protocol wants its .git in the archive; /mjz_lib
+   is gitignored so status stays clean). NOTE the fix branch's local
+   commits (the de0db4f merge + aa76cab docs) are UNPUSHED — a fresh
+   GitHub clone lands at a9015d1 WITHOUT them:
    git clone https://github.com/Mjz86/minijzc .
    git clone https://github.com/Mjz86/String mjz_lib
-   (the nested layout mjz_lib/mjz_lib/graph/csr.hpp is what the
-   CMake probe and the bridge header find)
+   git -C mjz_lib checkout fix
+   (and if the unpushed merge is needed: merge the a9015d1 reformats
+   per String's SESSION_SUMMARY session 3, or unpack THIS zip's
+   mjz_lib/ wholesale)
 2) NO cmake? build/Makefile was hand-written for the multi-TU build
-   (kept in the working tree, gitignored): 11 TUs
+   (kept in the working tree, gitignored; it is NOT in the zip — this
+   recipe is the source): 11 TUs
    (src/tu/{main,cli_app,debugger,demo,shrink,cxtours,fuzz,
-   fuzz_kernels,prog,backends,runners}.cpp) with -DMJZ_MULTI_CPP,
-   plus tests/unit_tests.cpp; flags: g++ -std=c++20 -O2 -DNDEBUG
-   -fconstexpr-depth=81920 -fconstexpr-ops-limit=4294967295; include
-   dirs: -I.. -I../src -I../mjz_lib -I../mjz_lib/mjz_lib/graph. A
-   full build is ~2 min on 2 cores. Touch all TUs before rebuilding
-   after header edits (the Makefile has no header depfiles).
+   fuzz_kernels,prog,backends,runners}.cpp) with -DMJZ_MULTI_CPP
+   -std=c++20 -O2 -DNDEBUG -pthread
+   -fconstexpr-depth=81920 -fconstexpr-ops-limit=4294967295, include
+   dirs: -Isrc -Imjz_lib -Imjz_lib/mjz_lib/graph; PLUS
+   tests/unit_tests.cpp as its own SINGLE-TU binary WITHOUT
+   -DMJZ_MULTI_CPP (the header-only mode — with the define the impl
+   symbols stay extern and the link fails). A full build is ~2 min on
+   2 cores. Touch all TUs before rebuilding after header edits (no
+   header depfiles) — rm -f build/tu_*.o build/unit_tests.o is the
+   cheap hammer.
 3) the battery (all gates run green on exactly this recipe in
-   ckpt 36):
+   ckpt 39):
    ./build/minijz --selftest          # 208
    ./build/minijz --demo              # 206
-   ./build/minijz_unit_tests          # 6482
+   ./build/minijz_unit_tests          # 6507
    ./build/minijz --fuzz-kernels=30000   # all 60 components
    ./build/minijz --fuzz=800              # e2e window
    MINIJZ_BIN=./build/minijz bash scripts/stress.sh
@@ -365,17 +445,23 @@ cmake on PATH, no scripts/ outside the repo, no mjz_lib):
    --disable=scctco)
    plus the gates below; parity needs a baseline binary FIRST
    (cp build/minijz /home/z/my-project/baseline/minijz before any
-   source change).
+   source change) — the CURRENT baseline is the post-6dd9cc9 binary
+   (the rename_ssa fix re-baselined parity; see ckpt-39's SUMMARY).
+   String-side checks (in mjz_lib): graph_tests (10 suites),
+   div_magic_main, and main2 — run main2 with stdin CLOSED
+   (./main2 < /dev/null): its exit handler cin.get()s and blocks
+   otherwise, looking exactly like a hang after the last benchmark
+   line.
 4) dup_scan.py is NOT in the repo — recreate at
    /home/z/my-project/scripts/dup_scan.py (the normalization is
    documented in step 1 of the per-round protocol above).
 5) clang-format 16.0.6 IS obtainable: pip install
    clang-format==16.0.6 (worked this session; run
-   `clang-format --dry-run --Werror` tree-wide).
+   `clang-format --dry-run --Werror` over the touched files).
 
 ## The gates that protect the tree
 
-bash scripts/include_portability_test.sh    # 561/561 (clean ckpt-35
+bash scripts/include_portability_test.sh    # 562/562 (ckpt 39: + the cmdline bridge; clean ckpt-35
                                            # tree measures 557; the
                                            # older 538 ledger number
                                            # does not reproduce on
@@ -422,3 +508,9 @@ KZ_FNS == fuzz_base's counter arrays); sharing a look-alike between
 passes REQUIRES proved identical semantics — the lcf precedent, now
 the standing rule; NEW NAMES for printers_impl.hpp go in
 program.hpp ABOVE the compile_impl include (the ckpt-36 circle).
+ckpt-39 additions: a BUGGY-binary fuzz run strews fuzz_fail_*.mjz/
+.flags/.in next to the repo root (delete before zipping — they are
+not gitignored); the vendored clone's fix-branch tip is UNPUSHED
+beyond a9015d1 (restore from the zip, not GitHub); unit_tests.cpp
+must NOT get -DMJZ_MULTI_CPP (single-TU header-only mode); String's
+main2 blocks on stdin at exit (run `< /dev/null`).

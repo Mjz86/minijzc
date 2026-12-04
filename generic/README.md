@@ -5,11 +5,13 @@ vendored as a clone at `../mjz_lib`) lives in THIS folder, written as
 if it was in mjz_lib: the same MIT headers, the same
 `MJZ_SRC_GRAPH_*_FILE_` / opt-family guards, the same `MJZ_EXPORT` +
 `namespace mjz::graph_ns` / `mjz::opt_ns`, the same THE MODEL / THE
-FIXPOINT / THE ROWS contract style. The vendored clone itself matches
-upstream `main` byte-for-byte (nothing under `mjz_lib/` is modified),
-so a fresh `git clone https://github.com/Mjz86/String mjz_lib` always
-yields a working tree, and the author can merge this folder whenever
-the design is agreed — every change is localized here.
+FIXPOINT / THE ROWS contract style. Since ckpt 39 the vendored clone
+sits on the String repo's FIX branch (unmodified — the requirement
+still holds, just against `fix` instead of `main`: a fresh
+`git clone https://github.com/Mjz86/String mjz_lib && git -C mjz_lib
+checkout fix` yields a working tree), so the author can merge this
+folder whenever the design is agreed — every change is localized
+here.
 
 ## What is here
 
@@ -20,8 +22,15 @@ the design is agreed — every change is localized here.
   and made generic: the back end (regalloc's liveness / interference
   / coloring chain) and the opt drivers call them through `opt_ns::`.
 - `mjz_lib/graph/` — the new graph-algorithm family (biconnect, cut,
-  distances, euler, flow, matching, mst, phis, rmas, ssa) plus
-  `inverse.hpp` — see "the two deltas" below.
+  distances, euler, flow, matching, mst, phis, rmas, ssa_rename) plus
+  `inverse.hpp` — see "the two deltas" below. NOTE (ckpt 39): the ssa
+  file is `ssa_rename.hpp` now (guard `MJZ_SRC_GRAPH_ssa_rename_FILE_`)
+  — the String fix branch took the plain `ssa.hpp` name for its own
+  graph_ns phi-placement module, and the shared include guard would
+  have silently skipped this repo's ssa_ns renaming kernel (fix's
+  module is included first via alllib_import). Post-merge, if upstream
+  ever adopts this family, the two coexist under their own names; the
+  pre-rename `ssa.hpp` spelling lives in the ckpt-38 zips.
 - `merge-patches/` — the four changes that a plain file copy cannot
   express, because they MODIFY files upstream already ships.
 
