@@ -30,32 +30,15 @@ MJZ_EXPORT
 namespace mjz::opt_ns {
 
 // ---------------------------------------------------------------------------
-// cfg_ns: the reachability flood + the splice pairing plan
+// cfg_ns: the splice pairing plan
 // ---------------------------------------------------------------------------
-// THE FLOOD: from the entry, through the VALID succ slots (the
-// client's rows hold valid targets only). The mask is a pure
-// function of the rows -- order-independent.
-MJZ_CX_FN std::vector<char> calculate_reachable_mask(const auto &succs_rows,
-                                                     uintlen_t entry) noexcept {
-  const uintlen_t nb = uintlen_t(succs_rows.size());
-  std::vector<char> reach(nb, 0);
-  if (!nb || entry >= nb)
-    return reach;
-  std::vector<uintlen_t> wl{entry};
-  reach[entry] = 1;
-  while (!wl.empty()) {
-    const uintlen_t b = wl.back();
-    wl.pop_back();
-    for (const auto &s : succs_rows[b]) {
-      const uintlen_t t = uintlen_t(s);
-      if (t < nb && !reach[t]) {
-        reach[t] = 1;
-        wl.push_back(t);
-      }
-    }
-  }
-  return reach;
-}
+// (NOTE, ckpt 40: the reachability flood that used to open this file
+// is GONE -- the String lib's search.hpp ships the BFS since the fix
+// branch (calculate_breadth_first_levels_no_parent; level != 0 IS the
+// mask), so the compiler-side calculate_reachable_mask became a thin
+// adapter over the lib's kernel, living in the compiler tree
+// (opt/opt_generic.hpp -- the junk-entry contract is client glue the
+// lib's forest BFS does not promise).
 
 // THE SPLICE PLAN: matchings only (no chains): b absorbs its single
 // successor s when s is not b, not the entry, not already paired,

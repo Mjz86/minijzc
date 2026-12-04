@@ -23,9 +23,6 @@
 #if __has_include("ren.hpp")
 #include "ren.hpp"
 #endif
-#if __has_include("trivphi.hpp")
-#include "trivphi.hpp"
-#endif
 #if __has_include("shape.hpp")
 #include "shape.hpp"
 #endif

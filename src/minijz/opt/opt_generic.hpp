@@ -4,9 +4,12 @@
 // treatment extended to every algorithm the opt/ tree runs. The
 // KERNELS now live in the library (mjz_lib/mjz_lib/opt/, one family
 // per header, aggregated by opt/alllib.hpp on the graph_ns include
-// chain -- the home phis.hpp and the SSA kernel already found); this
+// chain -- the home the SSA kernel already found); this
 // header is the compiler's adapter: the founding rule's text, the
-// shared program model, and the include the passes grew up with.
+// shared program model, the lib-backed reachability flood (the one
+// algo the String lib itself ships since the fix branch -- the two
+// family members it superseded, graph/phis.hpp and opt/trivphi.hpp,
+// are REMOVED), and the include the passes grew up with.
 //
 // THE RULE (the branch's founding directive): an ALGORITHM must not
 // depend on the way the compiler works. Binary phis, the >=2-pred
@@ -38,11 +41,14 @@
 //                         lost-copy / swap-cycle problem of SSA
 //                         destruction) and the critical-edge split
 //                         plan
-//   * opt/cfg.hpp      -- the reachability flood (unreach), the
-//                         splice pairing plan (single-pred/single-succ
-//                         absorption as pure CFG math), and the
+//   * opt/cfg.hpp      -- the splice pairing plan (single-pred/single-succ
+//                         absorption as pure CFG math) and the
 //                         region-uses-escape scan (jthread's elbow
-//                         leak, stated for any IR)
+//                         leak, stated for any IR). The reachability
+//                         flood this family once opened with is the
+//                         LIB'S OWN BFS since the fix branch
+//                         (search.hpp) -- the adapter above is the
+//                         only flood code left in this tree
 //   * opt/inv.hpp      -- loop-invariant selection: the unique-outside-
 //                         pred rule, the invariance predicate over def
 //                         blocks/dominance/consts, and the scan
@@ -50,9 +56,10 @@
 //   * opt/ren.hpp      -- the copy-rename builder with the crossed-pair
 //                         self-loop guard (fuzz seed 7406's lesson)
 //                         and the capped resolve
-//   * opt/trivphi.hpp  -- the trivial-phi pick: all non-self args
-//                         equal -> that arg (the N-ary form of dce's
-//                         phi collapse)
+//   * opt/trivphi.hpp  -- REMOVED (ckpt 40): the trivial-phi pick is
+//                         the String lib's calculate_trivial_phi_picked
+//                         (graph/ssa.hpp) since the fix branch; dce and
+//                         the fuzz table call the lib's directly
 //   * opt/shape.hpp    -- natural-loop shape as pure CFG math (the
 //                         header-pred classification, the canonical
 //                         test-first shape, the exit-edge census)
@@ -112,3 +119,53 @@
 // references coded from the definition).
 //
 #include "../graph_lib.hpp"
+
+// ---- the lib-backed adapter the three flood consumers share --------------
+// (unreach, emit_plan, the fuzz table's opt.reach component). The BFS
+// itself is the String lib's since the fix branch (graph/search.hpp's
+// calculate_breadth_first_levels_no_parent: level != 0 IS the mask,
+// level 0 = unreached); what stays HERE is the compiler-side contract
+// the retired kernel's clients ride -- a JUNK entry tolerated (entry
+// >= node count reads as an empty mask, not an assert) and JUNK
+// TARGETS in the rows tolerated (none_v holes and out-of-range ids
+// are skipped, the retired flood's own t < nb guard; the fuzz table's
+// reach component pins that defensiveness). The rows pack into the
+// forest by count-prefix-fill in SLOT order over the valid targets
+// only -- the discipline the whole tree builds CSRs by.
+namespace mjz::opt_ns {
+MJZ_CX_FN std::vector<char> calculate_reachable_mask(const auto &succs_rows,
+                                                     uintlen_t entry) noexcept {
+  const uintlen_t nb = uintlen_t(succs_rows.size());
+  std::vector<char> reach(nb, 0);
+  if (!nb || entry >= nb)
+    return reach;
+  gns::treversal_result_t<V> forest{};
+  forest.nodes_index.assign(nb, 0);
+  for (uintlen_t b = 0; b < nb; ++b)
+    for (const auto &s : succs_rows[b])
+      if (uintlen_t(s) < nb)
+        ++forest.nodes_index[b];
+  uintlen_t total = 0;
+  for (uintlen_t b = 0; b < nb; ++b) {
+    const uintlen_t len = forest.nodes_index[b];
+    forest.nodes_index[b] = total;
+    total += len;
+  }
+  forest.edges.assign(total, 0);
+  {
+    std::vector<uintlen_t> fill = forest.nodes_index; // row cursors
+    for (uintlen_t b = 0; b < nb; ++b)
+      for (const auto &s : succs_rows[b])
+        if (uintlen_t(s) < nb)
+          forest.edges[fill[b]++] = uintlen_t(s);
+  }
+  std::vector<uintlen_t> level(nb, 0), order(nb, 0), entries{entry};
+  std::ignore = gns::calculate_breadth_first_levels_no_parent<V>(
+      level, order, forest, entries, [](uintlen_t, uintlen_t) noexcept {},
+      [](uintlen_t, uintlen_t) noexcept {},
+      [](uintlen_t, uintlen_t) noexcept {});
+  for (uintlen_t b = 0; b < nb; ++b)
+    reach[b] = char(!!level[b]);
+  return reach;
+}
+} // namespace mjz::opt_ns

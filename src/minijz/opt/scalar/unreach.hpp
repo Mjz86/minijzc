@@ -35,9 +35,10 @@
 
 // --- 9b. unreachable block removal + phi arg pruning -------------------------
 // Phi instrs carry their pred block ids in t/f (set during SSA construction),
-// so pruning is by pred identity — no guesswork. The flood is the generic
-// reachability kernel (opt_ns::calculate_reachable_mask over the valid-target
-// rows); the isolation policy (what "dead" means for the sweep) stays here.
+// so pruning is by pred identity — no guesswork. The flood is the String
+// lib's BFS since the fix branch (search.hpp's levels; the compiler-side
+// opt_ns::calculate_reachable_mask is the thin adapter over it); the
+// isolation policy (what "dead" means for the sweep) stays here.
 constexpr bool opt_remove_unreachable(Fn &fn, OptStats &os) {
   const uint32_t nb = fn.nblocks();
   std::vector<std::vector<uintlen_t>> rows(nb);

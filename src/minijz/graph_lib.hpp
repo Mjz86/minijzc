@@ -17,7 +17,12 @@
 // pristine -- see generic/README.md). The graph list mirrors
 // merge-patch 0002's algo.hpp block; opt/alllib.hpp is the aggregate
 // patch 0001's hook would pull. The quoted paths resolve rule-#1 from
-// this directory, same as the bridge above them.
+// this directory, same as the bridge above them. NOTE (ckpt 40):
+// phis.hpp is GONE -- the String lib's own graph/ssa.hpp ships the
+// placement relation since the fix branch (calculate_blocks_of_phis /
+// calculate_phis_of_block), so the local twin died; same for
+// opt/trivphi.hpp (calculate_trivial_phi_picked) and cfg.hpp's
+// reachable flood (search.hpp's BFS) -- the lib's algos won.
 #include "../../generic/mjz_lib/graph/biconnect.hpp"
 #include "../../generic/mjz_lib/graph/cut.hpp"
 #include "../../generic/mjz_lib/graph/distances.hpp"
@@ -26,7 +31,6 @@
 #include "../../generic/mjz_lib/graph/inverse.hpp"
 #include "../../generic/mjz_lib/graph/matching.hpp"
 #include "../../generic/mjz_lib/graph/mst.hpp"
-#include "../../generic/mjz_lib/graph/phis.hpp"
 #include "../../generic/mjz_lib/graph/rmas.hpp"
 #include "../../generic/mjz_lib/graph/ssa_rename.hpp"
 #include "../../generic/mjz_lib/opt/alllib.hpp"

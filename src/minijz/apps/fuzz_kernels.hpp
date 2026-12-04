@@ -466,7 +466,8 @@ static void fz_phis(std::mt19937_64 &rng, KzRec &R) {
     for (int j = 0; j < k; ++j)
       defs[v].push_back(kz_pick(rng, nb)); // duplicates count, as seeds
   }
-  const auto pure = gns::calculate_phi_placements<V>(C.df, defs);
+  const auto defs_f = gns::make_basic_forest<V>(defs);
+  const auto pure = gns::calculate_blocks_of_phis<V>(C.df, defs_f);
   R.ok(ulen(pure.range().size()) == nv, "phis: one row per variable");
   for (ulen v = 0; v < nv; ++v) {
     std::vector<ulen> got = kz_row_sorted(pure, v);
@@ -477,7 +478,9 @@ static void fz_phis(std::mt19937_64 &rng, KzRec &R) {
     R.ok(got == want, "phis: row v = IDF(defs(v)), every def count");
   }
   // the transpose: block-major rows, ascending var order, universe = nb
-  const auto inv = gns::calculate_inv_phi_placements<V>(C.df, defs);
+  // (the lib's calculate_phis_of_block: the same make_inv the local
+  // twin once hand-rolled as the universe transpose)
+  const auto inv = gns::calculate_phis_of_block<V>(C.df, defs_f);
   R.ok(ulen(inv.range().size()) == nb, "phis: transpose sized by blocks");
   std::vector<std::vector<ulen>> wrow(nb);
   for (ulen v = 0; v < nv; ++v) {
@@ -684,7 +687,8 @@ static void fz_rename(std::mt19937_64 &rng, KzRec &R) {
   // relation (whose supersets include the single-def phis the wrapper
   // drops -- rename must handle both, any placement is just data)
   auto wrap = ssa_ns::calculate_phi_placements<V>(C.df, C.pf, defs);
-  auto pureinv = gns::calculate_inv_phi_placements<V>(C.df, defs);
+  auto pureinv =
+      gns::calculate_phis_of_block<V>(C.df, gns::make_basic_forest<V>(defs));
   std::vector<std::vector<ulen>> dom_rows(nb), phi_w(nb), phi_p(nb);
   for (ulen b = 0; b < nb; ++b) {
     auto dch = C.dom_tree.range()[b];
@@ -1894,7 +1898,7 @@ static void fz_trivphi(std::mt19937_64 &rng, KzRec &R) {
     else
       args.push_back(dst); // self
   }
-  const ulen got = opt_ns::calculate_trivial_phi_pick(dst, args);
+  const ulen got = gns::calculate_trivial_phi_picked<V>(args, dst);
   ulen want = opt_ns::none_v;
   for (ulen a : args) {
     if (a == opt_ns::none_v || a == dst)

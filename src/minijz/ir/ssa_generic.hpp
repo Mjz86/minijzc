@@ -3,9 +3,13 @@
 // The SSA construction kernel, GENERIC over index space -- the graph_ns
 // treatment applied to the compiler's own components. The PURE KERNELS
 // (the event vocabulary, rename_ssa, the reflow plan, the merge-chain
-// plan) now live in the library, mjz_lib/mjz_lib/graph/ssa.hpp, next
-// to the pure Cytron placement they build on (graph/phis.hpp); this
-// header keeps THE IR'S POLICY WRAPPER and the design record. No
+// plan) live in the generic family (generic/mjz_lib/graph/ssa_rename.hpp,
+// mergeable upstream), while the pure Cytron PLACEMENT is the String
+// library's own since the fix branch (mjz_lib/graph/ssa.hpp:
+// calculate_blocks_of_phis / calculate_phis_of_block -- the local
+// graph/phis.hpp twin was REMOVED when the lib shipped the same
+// relation); this header keeps THE IR'S POLICY WRAPPER and the design
+// record. No
 // Instr, no Fn, no phi instruction appears in the kernels; they are
 // pure functions from graph-shaped inputs to graph-shaped tables, so
 // they compile and unit-test standalone (tests/unit_tests.cpp
@@ -48,9 +52,10 @@
 //     records it lowers always have <= 2 entries; an N-ary-phi IR
 //     would consume the same records row-for-row. PLACEMENT ITSELF
 //     has the same shape: the pure Cytron relation (every var, any
-//     def count, any pred count) lives in graph_ns (graph/phis.hpp --
-//     calculate_phi_placements is var-major, calculate_inv_phi_
-//     placements the block-major transpose); the calculate_phi_
+//     def count, any pred count) is the String lib's own since the fix
+//     branch (mjz_lib/graph/ssa.hpp -- calculate_blocks_of_phis is
+//     var-major, calculate_phis_of_block the block-major transpose);
+//     the calculate_phi_
 //     placements below is THIS IR's policy wrapper (the <2-defs skip
 //     and the >=2-pred-slot rule are compiler policy, and they live
 //     with the compiler, not in the algorithm).
@@ -92,8 +97,9 @@
 // their 8b/8d sections).
 //
 
-// self-contained: the umbrella brings the kernels (graph/ssa.hpp,
-// graph/phis.hpp) and the vocabulary they share (version_t, MJZ_CX_FN,
+// self-contained: the umbrella brings the kernels (generic's
+// ssa_rename.hpp + the LIB's graph/ssa.hpp placement family) and the
+// vocabulary they share (version_t, MJZ_CX_FN,
 // gns, uintlen_t); the wrapper's own std deps follow
 #include "../graph_lib.hpp"
 
@@ -109,9 +115,11 @@
 namespace mjz::ssa_ns {
 
 // ---- placement ------------------------------------------------------------
-// THE COMPILER'S POLICY WRAPPER over the pure placement (graph_ns,
-// graph/phis.hpp: the Cytron relation itself -- every var, any def
-// count, any pred count, zero IR assumptions, N-arity by construction).
+// THE COMPILER'S POLICY WRAPPER over the pure placement (the String
+// lib's own since the fix branch, mjz_lib/graph/ssa.hpp's
+// calculate_blocks_of_phis: the Cytron relation itself -- every var,
+// any def count, any pred count, zero IR assumptions, N-arity by
+// construction).
 // This IR keeps exactly two policies, applied to the pure var-major
 // rows before the transpose to block-major:
 //   * vars with < 2 def blocks place NOTHING (the classic
@@ -137,11 +145,17 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
   const uintlen_t nb = uintlen_t(std::ranges::size(preds_of_block.range()));
   // the pure placement: row v = IDF(defs(v)), EVERY variable (the
   // worklist also runs for single-def vars -- one pop plus a usually
-  // empty frontier row -- whose rows the policy below drops)
+  // empty frontier row -- whose rows the policy below drops). The
+  // lib's kernel takes the def rows as a forest, so the def set packs
+  // once into the CSR copy (rows and row order identical by
+  // construction -- the swap's output-identity proof vs the local
+  // twin it retired).
+  const gns::treversal_result_t<version_v> def_forest =
+      gns::make_basic_forest<version_v>(def_blocks_of_var);
   const gns::treversal_result_t<version_v> pure =
-      gns::calculate_phi_placements<version_v>(dominance_frontiers,
-                                               def_blocks_of_var);
+      gns::calculate_blocks_of_phis<version_v>(dominance_frontiers, def_forest);
   auto pure_rows = pure.range();
+  auto def_rows = def_forest.range();
   auto pred_rows = preds_of_block.range();
   // ONE flat row store -- the forest IS {edges, nodes_index}, so the
   // make_basic_forest copy step dies with the nb little row vectors --
@@ -168,10 +182,8 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
   std::vector<uintlen_t> count_stamp(nb, ssa_none_v);
   {
     uintlen_t v = 0;
-    auto def_it = std::ranges::begin(def_blocks_of_var);
     for (const auto &pure_row : pure_rows) {
-      const bool multi_def = std::ranges::size(*def_it) >= 2;
-      ++def_it;
+      const bool multi_def = std::ranges::size(def_rows[v]) >= 2;
       if (multi_def)
         for (uintlen_t blk : pure_row)
           if (blk < nb && std::ranges::size(pred_rows[blk]) >= 2 &&
@@ -193,10 +205,8 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
     std::vector<uintlen_t> fill = rows.nodes_index;    // cursors over [0, nb)
     std::vector<uintlen_t> fill_stamp(nb, ssa_none_v); // the fill's own
     uintlen_t v = 0;
-    auto def_it = std::ranges::begin(def_blocks_of_var);
     for (const auto &pure_row : pure_rows) {
-      const bool multi_def = std::ranges::size(*def_it) >= 2;
-      ++def_it;
+      const bool multi_def = std::ranges::size(def_rows[v]) >= 2;
       if (multi_def)
         for (uintlen_t blk : pure_row)
           if (blk < nb && std::ranges::size(pred_rows[blk]) >= 2 &&

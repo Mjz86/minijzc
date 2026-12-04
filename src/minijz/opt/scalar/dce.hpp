@@ -42,8 +42,10 @@
 // nonzero constant (they may trap — removing them would erase the trap).
 // The mark phase is the generic liveness kernel (opt_ns::
 // calculate_live_sites over the def/use bipartite tables); the phi
-// collapse picks come from opt_ns::calculate_trivial_phi_pick (the N-ary
-// rule over the arg row). The policies (what is a root, what collapses)
+// collapse picks come from the String lib's own gns::
+// calculate_trivial_phi_picked since the fix branch (the N-ary rule
+// over the arg row; the local opt_ns twin died with the lib's
+// adoption). The policies (what is a root, what collapses)
 // stay here with the compiler; the fixpoints are kernel code.
 constexpr bool opt_dce(Fn &fn, OptStats &os) {
   const uint32_t nv = fn.nvars + (uint32_t)fn.version_base.size();
@@ -113,11 +115,11 @@ constexpr bool opt_dce(Fn &fn, OptStats &os) {
         Instr &I = fn.code[i];
         if (I.k != K::Phi)
           continue;
-        const uintlen_t pick = opt_ns::calculate_trivial_phi_pick(
-            I.dst == NONE ? opt_ns::none_v : (uintlen_t)I.dst,
+        const uintlen_t pick = gns::calculate_trivial_phi_picked<V>(
             std::array<uintlen_t, 2>{
                 I.a == NONE ? opt_ns::none_v : (uintlen_t)I.a,
-                I.b2 == NONE ? opt_ns::none_v : (uintlen_t)I.b2});
+                I.b2 == NONE ? opt_ns::none_v : (uintlen_t)I.b2},
+            I.dst == NONE ? opt_ns::none_v : (uintlen_t)I.dst);
         if (pick == opt_ns::none_v)
           continue; // genuine phi / all self
         I.k = K::Copy;
