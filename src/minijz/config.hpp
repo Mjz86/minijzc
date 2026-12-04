@@ -41,7 +41,7 @@
 //               aliasing -> `nt` proofs: div/mod/load/store traps PROVEN
 //               impossible), LICM, div/mod-by-constant -> mulhi+shift+bitops
 //               (reciprocal from mjz_lib's
-//               get_devide_inverse_and_shift), reassociation (+,-,*c chains
+//               make_division_magic), reassociation (+,-,*c chains
 //               -> canonical linear forms), IF-CONVERSION (a cbr whose arms
 //               merely materialize constants and whose condition the range
 //               analysis proves in [0,1] becomes select arithmetic

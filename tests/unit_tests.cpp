@@ -1672,9 +1672,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
       bool consistent = true;
       for (ulen i = 0; i < bij.size(); ++i)
         consistent &= inv.edges[bij[i]] == f.get_edge_from(i);
-      UT(consistent,
-         "graph-inv: edge i's slot carries its source row (the fix "
-         "branch's edge-indexed map)");
+      UT(consistent, "graph-inv: edge i's slot carries its source row (the fix "
+                     "branch's edge-indexed map)");
     }
     // forward: rows ascending, matching the universe discipline on the
     // same node count, and the flat payloads ride along (data +

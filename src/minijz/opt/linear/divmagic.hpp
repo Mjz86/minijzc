@@ -30,9 +30,10 @@
 
 // --- 9a6. division/modulo by constant -> multiply + shift + bit ops ----------
 // The reciprocal (inv, shift) for |D| comes from mjz_lib's
-// get_devide_inverse_and_shift (uintN.hpp), sized for the range [0, 2^63]
-// (every |int64|, INT64_MIN's bit pattern included). Soundness gate, checked
-// per divisor (eps = inv*D - 2^shift >= 0, M' = (2^63+1)/D):
+// make_division_magic (uintN.hpp, the fix branch's named-struct api),
+// sized for the range [0, 2^63] (every |int64|, INT64_MIN's bit pattern
+// included). Soundness gate, checked per divisor (eps = inv*D - 2^shift
+// >= 0, M' = (2^63+1)/D):
 //     M'*eps < inv   <=>   floor(n*inv / 2^shift) == n/D  for all n <= 2^63
 // (verified against 119M brute-force cases across odd/even/huge divisors).
 // Signed lowering (truncating; no trap is possible: D is a known safe const):
@@ -44,14 +45,18 @@ extern constexpr bool divmagic_of(val_t D, uint64_t &inv, uint32_t &shift) {
   uint64_t Dam = (uint64_t)(D < 0 ? (val_t)(0 - (uint64_t)D) : D);
   if (Dam < 3 || (Dam & (Dam - 1)) == 0)
     return false; // pow2: shifts only
-  auto [invN, sh, bits, ss2, thr] = get_devide_inverse_and_shift<V, 64>(
-      (uint64_t)1 << 63, Dam, false, (uint64_t)0, false);
-  (void)bits;
-  (void)ss2;
-  (void)thr;
+  // the fix branch's named-struct api: magic_multiplier (the wide
+  // reciprocal, its low word is the 64-bit m), fraction_shift (the total
+  // right shift), max_dividend/product_bit_width/dividend_pre_shift ride
+  // along for the certificate-free callers (the historical tuple order
+  // was (multiplier, shift, product_width, pre_shift, max_dividend) --
+  // the old wrapper still exists, this is the new spelling)
+  const auto magic = make_division_magic<V, 64>((uint64_t)1 << 63, Dam, false,
+                                                (uint64_t)0, false);
+  const auto &invN = magic.magic_multiplier;
   if (invN.nth_word(1) != 0 || invN.nth_word(2) != 0)
     return false;
-  uint32_t s = (uint32_t)sh;
+  uint32_t s = (uint32_t)magic.fraction_shift;
   if (s < 64 || s > 127)
     return false;
   uint64_t m = (uint64_t)invN.nth_word(0);

@@ -6,12 +6,16 @@
 // the heavy interpretation lives in cli_run.hpp / app_main.hpp.
 
 #include "../base/pass_cfg.hpp"
+#include "../../mjz_lib/cmdline_import.hpp" // main_args_t + try_from_ascii
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 struct Cli {
@@ -216,17 +220,44 @@ static void split_commas(const std::string &s, std::vector<std::string> &out) {
     out.push_back(cur);
 }
 
-static bool parse_cli(int argc, char **argv, Cli &C) {
-  for (int i = 1; i < argc; ++i) {
-    std::string a = argv[i];
-    auto val = [&](const char *pre) -> const char * {
-      size_t n = std::strlen(pre);
-      if (a.compare(0, n, pre) != 0)
-        return nullptr;
-      const char *v = a.c_str() + n;
-      if (!*v)
-        return nullptr;
+static bool parse_cli(const mjz::cmdline_ns::main_args_t &args, Cli &C) {
+  // the TYPE-SAFE token stream: the entries take main_args_t (MJZ_MAIN
+  // generates the real main from the String lib's cmdline.hpp), and the
+  // walk below mirrors the old argv loop exactly -- options and the
+  // input file may interleave (the stress battery runs 'minijz f.mjz
+  // --check-all -O3', the fuzzer's saved repro flags put the file first
+  // too), so the lib's typed-spec parse() engine (a bare token ENDS the
+  // options) does not fit this grammar; every numeric conversion goes
+  // through mjz::cmdline_ns::try_from_ascii -- checked (overflow and junk
+  // are reported errors, not atol's silent 0 / strtoull wrap-around).
+  if (!args.ok()) {
+    std::printf("too many command-line tokens (the type-safe holder's "
+                "inline capacity is %u)\n",
+                unsigned(mjz::cmdline_ns::main_args_t::capacity()));
+    return false;
+  }
+  for (mjz::uintlen_t i = 0; i < args.size(); ++i) {
+    const std::string_view a = args[i];
+    // --opt=value : a view into the token (an EMPTY value does not match
+    // -- '--opt=' alone keeps falling through, the old argv walk's rule)
+    auto val = [&](std::string_view pre) -> std::optional<std::string_view> {
+      if (!a.starts_with(pre))
+        return std::nullopt;
+      const std::string_view v = a.substr(pre.size());
+      if (v.empty())
+        return std::nullopt;
       return v;
+    };
+    // the checked conversion into any integral option field
+    auto num = [&](std::string_view tok, auto &dst) -> bool {
+      using T_ = std::remove_reference_t<decltype(dst)>;
+      T_ parsed{};
+      if (!mjz::cmdline_ns::try_from_ascii<T_>(tok, parsed)) {
+        std::printf("%.*s: bad value\n", int(a.size()), a.data());
+        return false;
+      }
+      dst = parsed;
+      return true;
     };
     if (a == "--help" || a == "-h")
       C.help = true;
@@ -236,30 +267,35 @@ static bool parse_cli(int argc, char **argv, Cli &C) {
       C.selftest = true;
     else if (a == "--fuzz")
       C.fuzz = 1000;
-    else if (const char *v = val("--fuzz="))
-      C.fuzz = atol(v);
-    else if (const char *v = val("--fuzz-from=")) {
-      C.fuzz_from = atol(v);
+    else if (auto v = val("--fuzz=")) {
+      if (!num(*v, C.fuzz))
+        return false;
+    } else if (auto v = val("--fuzz-from=")) {
+      if (!num(*v, C.fuzz_from))
+        return false;
       if (C.fuzz_from < 1)
         C.fuzz_from = 1;
     } else if (a == "--fuzz-native")
       C.fuzz_native = 20;
-    else if (const char *v = val("--fuzz-native="))
-      C.fuzz_native = atol(v);
-    else if (a == "--fuzz-cfg=random" || a == "--fuzz-random")
+    else if (auto v = val("--fuzz-native=")) {
+      if (!num(*v, C.fuzz_native))
+        return false;
+    } else if (a == "--fuzz-cfg=random" || a == "--fuzz-random")
       C.fuzz_random = true;
     else if (a == "--fuzz-kernels")
       C.fuzz_kernels = 1000;
-    else if (const char *v = val("--fuzz-kernels="))
-      C.fuzz_kernels = atol(v);
-    else if (const char *v = val("--fuzz-kernels-from=")) {
-      C.fuzz_kernels_from = atol(v);
+    else if (auto v = val("--fuzz-kernels=")) {
+      if (!num(*v, C.fuzz_kernels))
+        return false;
+    } else if (auto v = val("--fuzz-kernels-from=")) {
+      if (!num(*v, C.fuzz_kernels_from))
+        return false;
       if (C.fuzz_kernels_from < 1)
         C.fuzz_kernels_from = 1;
-    } else if (const char *v = val("--fuzz-kernel="))
-      C.fuzz_kernel_filter = v;
-    else if (const char *v = val("--shrink="))
-      C.shrink_file = v;
+    } else if (auto v = val("--fuzz-kernel="))
+      C.fuzz_kernel_filter = std::string(*v);
+    else if (auto v = val("--shrink="))
+      C.shrink_file = std::string(*v);
     else if (a == "--run")
       C.do_run = true;
     else if (a == "--no-exec" || a == "--compile-only")
@@ -278,22 +314,27 @@ static bool parse_cli(int argc, char **argv, Cli &C) {
       C.opt_level = 2;
     else if (a == "-O3")
       C.opt_level = 3;
-    else if (const char *v = val("--opt=")) {
-      int lv = atoi(v);
+    else if (auto v = val("--opt=")) {
+      int lv{};
+      if (!num(*v, lv))
+        return false;
       if (lv < 0 || lv > 3) {
-        std::printf("--opt=%s: level must be 0..3\n", v);
+        std::printf("--opt=%.*s: level must be 0..3\n", int(v->size()),
+                    v->data());
         return false;
       }
       C.opt_level = lv;
-    } else if (const char *v = val("--enable=")) {
-      split_commas(v, C.enable_passes);
-    } else if (const char *v = val("--disable=")) {
-      split_commas(v, C.disable_passes);
-    } else if (const char *v = val("--debug="))
-      C.debug = (unsigned)atol(v);
-    else if (const char *v = val("--fp-limit="))
-      C.fp_limit = (unsigned)atol(v);
-    else if (a == "--no-regalloc")
+    } else if (auto v = val("--enable=")) {
+      split_commas(std::string(*v), C.enable_passes);
+    } else if (auto v = val("--disable=")) {
+      split_commas(std::string(*v), C.disable_passes);
+    } else if (auto v = val("--debug=")) {
+      if (!num(*v, C.debug))
+        return false;
+    } else if (auto v = val("--fp-limit=")) {
+      if (!num(*v, C.fp_limit))
+        return false;
+    } else if (a == "--no-regalloc")
       C.regalloc = false;
     else if (a == "--no-opt")
       C.no_opt = true;
@@ -305,45 +346,56 @@ static bool parse_cli(int argc, char **argv, Cli &C) {
       C.no_reassoc = true;
     else if (a == "--fuzz_dump")
       C.mjz_fuzz_dumps = true;
-    else if (const char *v = val("--fuzz-jobs="))
-      C.fuzz_jobs = atol(v);
-    else if (a == "--debugger")
+    else if (auto v = val("--fuzz-jobs=")) {
+      if (!num(*v, C.fuzz_jobs))
+        return false;
+    } else if (a == "--debugger")
       C.debugger = true;
     else if (a == "--no-lcf")
       C.no_lcf = true;
     else if (a == "--no-divmagic")
       C.no_divmagic = true;
-    else if (const char *v = val("--unroll="))
-      C.unroll = (unsigned)atol(v);
-    else if (a == "--print-ir")
+    else if (auto v = val("--unroll=")) {
+      if (!num(*v, C.unroll))
+        return false;
+    } else if (a == "--print-ir")
       C.print_ir = true;
     else if (a == "--opt-diff")
       C.opt_diff_fn = 0; // default: main
-    else if (const char *v = val("--opt-diff=")) {
-      C.opt_diff_fn = atol(v); // FN (garbage -> 0, i.e. main)
-      const char *sep = strchr(v, ':');
-      if (sep) // FN:PASS -- show only PASS's diff in the timeline
-        C.opt_diff_pass = sep + 1;
+    else if (auto v = val("--opt-diff=")) {
+      // FN[:PASS] -- show only PASS's diff in the timeline (the split is
+      // the value's own grammar; FN itself is a checked conversion now)
+      const size_t sep = v->find(':');
+      const std::string_view fn_tok =
+          sep == std::string_view::npos ? *v : v->substr(0, sep);
+      long fn{};
+      if (!num(fn_tok, fn))
+        return false;
+      C.opt_diff_fn = fn;
+      if (sep != std::string_view::npos)
+        C.opt_diff_pass = std::string(v->substr(sep + 1));
     } else if (a == "--print-bc")
       C.print_bc = true;
     else if (a == "--quiet")
       C.quiet = true;
-    else if (const char *v = val("--repeats="))
-      C.repeats = (unsigned)atol(v);
-    else if (const char *v = val("--steps="))
-      C.steps = strtoull(v, nullptr, 10);
-    else if (const char *v = val("--cc="))
-      C.cc = v;
-    else if (const char *v = val("--stdin="))
-      C.stdin_path = v;
-    else if (const char *v = val("--out-dir="))
-      C.out_dir = v;
-    else if (const char *v = val("--native-O=")) {
+    else if (auto v = val("--repeats=")) {
+      if (!num(*v, C.repeats))
+        return false;
+    } else if (auto v = val("--steps=")) {
+      if (!num(*v, C.steps))
+        return false;
+    } else if (auto v = val("--cc="))
+      C.cc = std::string(*v);
+    else if (auto v = val("--stdin="))
+      C.stdin_path = std::string(*v);
+    else if (auto v = val("--out-dir="))
+      C.out_dir = std::string(*v);
+    else if (auto v = val("--native-O=")) {
       C.native_O.clear();
-      split_commas(v, C.native_O);
-    } else if (const char *v = val("--emit=")) {
+      split_commas(std::string(*v), C.native_O);
+    } else if (auto v = val("--emit=")) {
       std::vector<std::string> parts{};
-      split_commas(v, parts);
+      split_commas(std::string(*v), parts);
       for (auto &p : parts) {
         if (p == "c")
           C.emit_c = true;
@@ -360,27 +412,28 @@ static bool parse_cli(int argc, char **argv, Cli &C) {
         }
       }
     } else if (a == "-e") {
-      if (i + 1 >= argc) {
+      if (i + 1 >= args.size()) {
         std::printf("-e needs an argument\n");
         return false;
       }
-      C.inline_src = argv[++i];
+      C.inline_src = std::string(args[++i]);
     } else if (a == "-o") {
-      if (i + 1 >= argc) {
+      if (i + 1 >= args.size()) {
         std::printf("-o needs an argument\n");
         return false;
       }
-      C.exe_name = argv[++i];
+      C.exe_name = std::string(args[++i]);
     } else if (!a.empty() && a[0] == '-') {
-      std::printf("unknown option '%s' (try --help)\n", a.c_str());
+      std::printf("unknown option '%.*s' (try --help)\n", int(a.size()),
+                  a.data());
       return false;
     } else {
       if (!C.file.empty()) {
-        std::printf("multiple input files given ('%s' and '%s')\n",
-                    C.file.c_str(), a.c_str());
+        std::printf("multiple input files given ('%s' and '%.*s')\n",
+                    C.file.c_str(), int(a.size()), a.data());
         return false;
       }
-      C.file = a;
+      C.file = std::string(a);
     }
   }
   return true;
