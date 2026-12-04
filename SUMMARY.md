@@ -1,3 +1,147 @@
+# SUMMARY — checkpoint 40: the lib's generic graph algos adopted, the
+# local twins removed
+
+The user's directive: "...AND TRY TO USE THE LIBS GENERIC ALGOS IN
+GRAPH, and remove them from minijzc". One commit, one theme: every
+algorithm the String fix branch ships that this repo also carried
+locally now has exactly ONE home — the lib. Three provable swaps
+landed (files and members deleted, consumers re-pointed, PARITY
+BYTE-IDENTICAL across the whole battery), and the seven investigated
+swaps that could NOT be proven identical are recorded below with the
+reasons (the "TRY TO" part — the attempt is the record). The zip
+protocol is unchanged (BOTH .git directories ride in the archive).
+
+## 1. The three adopted twins (the local code is GONE)
+
+* **graph/phis.hpp (DELETED, 93 lines)** — the pure Cytron phi
+  placement. The lib's own graph/ssa.hpp (fix branch) ships the same
+  relation: `calculate_blocks_of_phis` is the var-major form (the
+  identical loop — IDF per def row, one row per var, the same
+  reserves) and `calculate_phis_of_block` the block-major transpose
+  (`.make_inv(df.node_count())` = the same forward-fill universe
+  transpose, ascending var order, that the local
+  calculate_inv_phi_placements hand-rolled). The output-identity
+  proof: the lib takes the def rows as a basic_forest_t, so the
+  IR policy wrapper (ir/ssa_generic.hpp) packs the vector-of-vectors
+  def set ONCE into the CSR copy (rows and row order identical by
+  construction) — the wrapper's two policy passes (the <2-defs skip,
+  the >=2-pred-slot rule) read the FOREST's rows now. Consumers:
+  an.hpp/mem2reg (via the wrapper, unchanged signatures), the kernel
+  fuzz table's phis + rename components (now differentially fuzzing
+  THE LIB's functions against the reference walks), unit test 16
+  (re-pointed, same assertions). graph_lib.hpp drops the include;
+  merge-patch 0002 drops its phis.hpp line; generic/README.md records
+  the removal (taking the branch's phis.hpp at merge time would
+  re-introduce the twin — do not).
+* **opt/trivphi.hpp (DELETED, 55 lines)** — the trivial-phi pick.
+  The lib's `calculate_trivial_phi_picked` (graph/ssa.hpp) is the
+  identical pick rule (skip none/self, disagree -> none, arguments-
+  first signature, uintlen_t(-1) == none_v). Consumers: dce's phi
+  collapse, the fuzz table's trivphi component, unit test 17i — all
+  re-pointed, same assertions.
+* **opt/cfg.hpp's reachability flood (MEMBER DELETED; the file stays
+  for the splice plan + region-uses-escape)** — the lib's
+  graph/search.hpp BFS is the kernel now: `calculate_breadth_first_
+  levels_no_parent` fills levels where level != 0 IS the mask. The
+  compiler-side `opt_ns::calculate_reachable_mask` survives as a
+  THIN ADAPTER in opt/opt_generic.hpp (the shared vocabulary home,
+  included by all three consumers) holding exactly the client glue
+  the lib's forest BFS does not promise: a JUNK entry tolerated
+  (entry >= node count reads as an empty mask, not an assert — the
+  fuzz entry's "sometimes junk" case) and JUNK TARGETS tolerated
+  (none_v holes / out-of-range ids skipped, the retired flood's own
+  `t < nb` guard; the rows pack into the forest by count-prefix-fill
+  in SLOT order over the valid targets only). The fuzz table's
+  opt.reach component still pins the defensiveness, now through the
+  lib's BFS.
+
+## 2. The investigated-and-REJECTED swaps (the reasons on record)
+
+* **rename_ssa**: the lib's version (graph/ssa.hpp) is a DIFFERENT
+  DESIGN — callback-driven (set_phi_source/set_phi_slot/set_read_
+  source/...), an explicit word_call_stack machine over one scratch
+  buffer, sources = site ids. The compiler's ssa_ns kernel
+  (generic/mjz_lib/graph/ssa_rename.hpp) is the table-replay form
+  (ssa_renaming_t: reaching_def/def_ordinal/phi_entry arrays/
+  visit_order) whose contract the byte-identical parity rides
+  (the ckpt-39 rename_ssa landmine: the vreg-minting REPLAY depends
+  on visit_order exactly). Swapping would rewrite an.hpp/mem2reg's
+  table consumers for zero dedup — the two designs are complements,
+  not twins.
+* **calculate_reflow_plan / calculate_merge_chain_plan**: the lib's
+  reflow (ssa.hpp) is the flat-vector design (one array, a forest of
+  after-counts, the deleted-marker convention); the generic family's
+  is the struct design (reflow_plan_t/merge_chain_plan_t) with three
+  consumers (ssa_construct, mem2reg's rebuild, sweep/pred_norm).
+  Different output contracts; the consumers' rebuild loops read the
+  struct fields.
+* **sequentialize_pcopy vs resolve_parallel_copies** (ssa_destruct
+  .hpp): both are CORRECT parallel-copy sequentializations, but the
+  op ORDERS differ observably — the local kernel is greedy
+  emit-when-dst-not-a-pending-source (cycle broken at pcs[0] by a
+  temp), the lib's is SCC-based (Tarjan on the assignment graph,
+  cycles emitted in reverse-SCC order with the temp save). The ops
+  feed ir/destruct.hpp's INSTRUCTION EMISSION — the order is the
+  emitted program text, so a swap fails the byte-identical gate.
+  Also: the local undef-arg op (materialize Const 0, deferred until
+  the dst stops being a pending source) has no lib equivalent (the
+  lib's kernel is defined over defined SSA vars). The local kernel
+  stays; the lib's serves the lib's own destroy_ssa.
+* **the sccp engine vs run_constant_propagation** (ssa_opt.hpp): the
+  lib's event model is SINGLE-OPERAND — interpret_event receives
+  exactly ONE read value and has NO access to other sources (only
+  interpret_branch gets value_of_source); the compiler's transfers
+  read TWO vregs (Bin's a AND b). The engine cannot express the
+  pass's transfer functions without contortion, so the sparse
+  opt_ns::sccp_engine_t (generic) stays. (For the record: the
+  lattice, the executable-edge phi merge, and the fixpoint ARE the
+  same semantics — only the event expressiveness falls short.)
+* **liveness/interference vs pressure.hpp**: different models —
+  backward block-liveness dataflow + interference rows (the
+  coloring graph, entry-def pairwise rule, fuzz seed 804) vs the
+  lib's point-pressure profile + linear-scan live-range splits.
+  Complements, not twins.
+* **calculate_trace_layout vs calculate_block_layout** (layout.hpp):
+  different disciplines — RPO seeds + smallest-score successor +
+  earliest-slot ties (the trace chains the text backends lay out)
+  vs weight-descending seeds + heaviest-edge extension. Both stay.
+* **shape.hpp vs loop.hpp**: different granularity — the loop-branch
+  shape (pre/latch/body/X arms, exit-edge census with the
+  degeneracy rules) vs natural-loop membership via dominance
+  intervals. No overlap in what they compute.
+
+## 3. Verification (the full battery, byte-identical)
+
+selftest 208/0 · demo 206/0 · units 6507/0 (16 and 17i re-pointed,
+same assertions) · kernel fuzz 30000x60 0 fails (the phis/rename/
+trivphi/reach components now fuzz THE LIB's functions) · e2e fuzz
+800, 0 mismatches · stress ALL PASS · bugrepros all pass (-O3 and
+--disable=scctco) · header order 125 + umbrella · include
+portability 561/561 (one fewer checked include: graph_lib.hpp's
+phis.hpp line is gone) · audit regen IDENTICAL · parity vs the
+pre-round binary BYTE-IDENTICAL (146 runs, 0 mismatches) · fuzz
+parity windows 1-300 + 20000-20300 OK · the 7 constexpr proof
+checks compile (the whole pipeline stays constexpr through the
+lib-backed algos) · single-TU header-only build green · clang-format
+16.0.6 clean · dup_scan 8/10/12 over src/ and generic/: ZERO hits
+in the touched files, every remaining hit a standing rejection
+re-confirmed (the fuzz corpus's per-entry templates, the license
+headers in generic/, bc_defs/emit_c mirror, divmagic/reassoc tails,
+deadargs/icf openings).
+
+Upstream: NEITHER repo moved this round (String origin/fix still at
+a9015d1 + our unpushed de0db4f/aa76cab; minijzc origin/main
+unchanged) — no integration work. The vendored clone is bit-clean
+(git status empty), so the String-side test suite needs no re-run:
+it measured green on exactly this tree at ckpt 39.
+
+## Commits
+
+* (this round) "use the String lib's generic graph algos, remove the
+  local twins" — the three swaps + the records above
+
+---
+
 # SUMMARY — checkpoint 39: the String fix branch vendored, everything
 # refactored onto the new lib
 

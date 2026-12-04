@@ -1,18 +1,73 @@
-# CONTINUE — next steps after checkpoint 39 (the String fix-branch
-# adoption + the new-lib refactor)
+# CONTINUE — next steps after checkpoint 40 (the lib's generic
+# graph algos adopted, the local twins removed)
 
-Read SUMMARY.md (same zip root) first. The main repo is FOUR commits
-ahead of origin/main (the rename_ssa repair + the fix-branch adoption
-+ the new-lib refactor + this round's docs; the standing rule: local
-round commits stay unpushed). The vendored String clone now sits on
-the FIX branch at `mjz_lib` (tip aa76cab = upstream a9015d1 merged
-with our session-2 work via de0db4f + the String session docs — the
-merge and the docs are UNPUSHED, so a fresh GitHub clone of String
-does NOT carry them: restore the vendored clone from THIS zip's
-mjz_lib/.git, or re-clone and redo the merge), and every mjz_lib
-addition this repo carries still lives in `generic/` written-as-if-
-in-mjz_lib (merge route: `generic/README.md` — note the ssa.hpp →
-ssa_rename.hpp rename recorded there). This file is the resume manual.
+Read SUMMARY.md (same zip root) first. The main repo carries the
+round's swap commit (the standing rule: local round commits stay
+unpushed; the tree is now FIVE commits ahead of origin/main). The
+vendored String clone still sits on the FIX branch at `mjz_lib` (tip
+aa76cab, UNPUSHED beyond a9015d1 — restore it from THIS zip's
+mjz_lib/.git, or re-clone and redo the merge per ckpt-39's notes),
+and the generic/ folder has SHRUNK: two files died this round (the
+lib's fix branch ships their algorithms). This file is the resume
+manual.
+
+## What checkpoint 40 shipped: the lib's algos won, three twins died
+
+The user's directive: "AND TRY TO USE THE LIBS GENERIC ALGOS IN
+GRAPH, and remove them from minijzc". One commit:
+
+* **THE ADOPTIONS** (all output-identical, parity the proof):
+  (a) generic/mjz_lib/graph/phis.hpp DELETED — the IR wrapper
+  (ir/ssa_generic.hpp) now packs the def set into a forest (ONE
+  make_basic_forest copy) and calls the lib's
+  calculate_blocks_of_phis / calculate_phis_of_block (graph/ssa.hpp)
+  — the same IDF-per-def-row loop and the same forward-fill universe
+  transpose the local file hand-rolled; the fuzz table's phis/rename
+  components and unit test 16 now pin the LIB's functions; patch
+  0002 and graph_lib.hpp dropped the include. (b) generic/
+  mjz_lib/opt/trivphi.hpp DELETED — dce, the fuzz table, and unit
+  17i call the lib's calculate_trivial_phi_picked (arguments-first
+  signature). (c) generic cfg.hpp's reachability flood MEMBER
+  DELETED — opt_ns::calculate_reachable_mask is now a thin adapter
+  in opt/opt_generic.hpp over the lib's search.hpp BFS (levels !=
+  0 = the mask); the adapter keeps the client-side defensiveness
+  the lib's forest BFS does not promise (junk entry -> empty mask;
+  junk targets in rows skipped by the count-prefix-fill forest
+  build) — the fuzz table's opt.reach component pins it.
+* **THE REJECTED SWAPS, ON RECORD** (see SUMMARY section 2 for the
+  full reasons): rename_ssa (the lib's callback/call-stack design
+  vs the ssa_ns table replay the parity rides), the reflow/
+  merge-chain plans (flat-vector vs struct output contracts),
+  sequentialize_pcopy (op ORDER is the emitted program text — the
+  byte-identical gate; plus the undef-zero op has no lib twin),
+  the sccp engine (the lib's interpret_event is SINGLE-OPERAND —
+  no access to a second source, the compiler's Bin transfers need
+  two), liveness/interference vs pressure (different models),
+  trace_layout vs block_layout (different disciplines), shape.hpp
+  vs loop.hpp (different granularity). When upstream's lib grows
+  an algo this tree hand-rolls, THE SWAP RULE IS NOW ON RECORD:
+  adopt iff provably output-identical (the three above are the
+  precedent), else keep local with the difference documented.
+* **MERGE-ROUTE NOTE**: the String clone's local branch
+  `graph-opt-kernels` (tip 2cb6c7d) still carries phis.hpp and
+  trivphi.hpp; merging THAT branch verbatim would re-introduce the
+  twins the lib now ships — the merge must take generic/ as it
+  stands (generic/README.md's "What is NOT here anymore" section).
+
+Dedup pass (protocol step): dup_scan.py at windows 8/10/12 over
+src/ and generic/ — ZERO hits in the round's touched files (the
+adapter's count-prefix-fill is the house CSR discipline, not a new
+twin); every remaining hit re-confirmed as a standing rejection
+(fuzz corpus per-entry templates, the license headers inside
+generic/ pairing every file, bc_defs/emit_c mirror, divmagic/
+reassoc tails, deadargs/icf openings). Floor held.
+
+Verification: selftest 208/0, demo 206/0, units 6507/0, kernel fuzz
+30000x60 0 fails, e2e fuzz 800 0 mismatches, stress ALL PASS,
+bugrepros all pass, header order 125 + umbrella, includes 561/561,
+audit regen identical, parity 146/146 BYTE-IDENTICAL, fuzz parity
+windows 1-300 + 20000-20300 OK, the 7 constexpr proof checks
+compile, clang-format 16.0.6 clean.
 
 ## THE PER-ROUND PROTOCOL (the user's directive, ckpt 33)
 
@@ -350,6 +405,18 @@ paren_expr). Net -60 lines.
 
 ## Rejected dedups (the reasons on record)
 
+- **the seven lib-swap rejections** (ckpt 40, the round's own
+  investigation — see SUMMARY section 2): rename_ssa (callback
+  design vs table replay), reflow/merge-chain (flat vs struct),
+  sequentialize_pcopy (op order = emitted text), the sccp engine
+  (single-operand events), liveness vs pressure, trace vs block
+  layout, shape vs loop. Each kept local with the difference
+  documented; the adoption rule is on record in CONTINUE's ckpt-40
+  section.
+- **the generic/ license headers** (ckpt 40): every pair of files
+  under generic/mjz_lib/ twins on the 24-line MIT block at window
+  8 — the block comment is not stripped by dup_scan's // -only
+  normalization. Standing noise, not code.
 - **the two bridge ladders** (ckpt 39): src/mjz_lib/alllib_import.hpp
   + cmdline_import.hpp both carry the four-home __has_include probe —
   the include-probe pattern's own shape (every line differs: the
@@ -461,10 +528,12 @@ cmake on PATH, no scripts/ outside the repo, no mjz_lib):
 
 ## The gates that protect the tree
 
-bash scripts/include_portability_test.sh    # 562/562 (ckpt 39: + the cmdline bridge; clean ckpt-35
-                                           # tree measures 557; the
-                                           # older 538 ledger number
-                                           # does not reproduce on
+bash scripts/include_portability_test.sh    # 561/561 (ckpt 40: the phis.hpp include
+                                           # died with the file; the ckpt-39
+                                           # measure was 562 with the bridge;
+                                           # clean ckpt-35 tree measures
+                                           # 557; the older 538 ledger
+                                           # number does not reproduce on
                                            # the fresh clone)
 bash scripts/header_order_test.sh           # 125 + umbrella (clean
                                            # tree: 124; ditto the
