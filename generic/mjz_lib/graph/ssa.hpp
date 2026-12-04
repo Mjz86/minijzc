@@ -278,7 +278,7 @@ rename_ssa(uintlen_t var_count, uintlen_t site_count, const Rid &idom_of_block,
     for (uintlen_t s : succ_rows[b]) {
       const uintlen_t entry = slot_of_edge[e] - preds_inv.nodes_index[s];
       asserts(entry < uintlen_t(std::ranges::size(pred_rows[s])));
-      for (const uintlen_t phi : phis_block_ord[b].iota()) {
+      for (const uintlen_t phi : phis_block_ord[s].iota()) {
         const uintlen_t at = ret.phi_entry_begin[phi] + entry;
         ret.phi_entry_pred[at] = b;
         ret.phi_entry_def[at] = top_site(ret.phi_var[phi]);
