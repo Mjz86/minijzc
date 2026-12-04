@@ -28,7 +28,7 @@
 #include "../../generic/mjz_lib/graph/mst.hpp"
 #include "../../generic/mjz_lib/graph/phis.hpp"
 #include "../../generic/mjz_lib/graph/rmas.hpp"
-#include "../../generic/mjz_lib/graph/ssa.hpp"
+#include "../../generic/mjz_lib/graph/ssa_rename.hpp"
 #include "../../generic/mjz_lib/opt/alllib.hpp"
 
 using namespace mjz;

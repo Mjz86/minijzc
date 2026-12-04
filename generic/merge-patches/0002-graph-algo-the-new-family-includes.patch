@@ -26,7 +26,7 @@ index 06be8fa..1aac133 100644
  #include "scc.hpp"
  #include "search.hpp"
  #include "sequence.hpp"
-+#include "ssa.hpp"
++#include "ssa_rename.hpp"
  
  MJZ_EXPORT
  //

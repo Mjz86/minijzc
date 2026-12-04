@@ -440,21 +440,29 @@ map_make_basic_inv_forest_edges_data_bijection_universe_backward(
 // (and payloads) that let a client follow an inverse slot back to
 // the edge it came from. They cannot be MEMBERS without patching
 // upstream's class, so they are free functions over the graph, the
-// make_inv/make_inv spelling: _inv_ = backward fill, _finv_ =
+// make_inv/make_inv spelling: _inv_ = the historical backward axis as
+// the fix branch now defines it (csr.hpp's own members fill FORWARD
+// there -- rows in ASCENDING source order, same as _finv_), _finv_ =
 // forward fill (each target's slots in ASCENDING source order --
 // fn.preds' discipline, the order phi entry identity is keyed on).
 //
 // THE DELEGATION: the backward axis is csr.hpp's own code --
 // make_inv_edges_bijection is map_make_basic_inv_forest_edges_
 // bijection over (the forest's rows, the forest's node count), one
-// call, zero re-implementation. The forward siblings ride the one
-// core (csr.hpp ships nothing forward). Payloads are FLAT, riding
-// the graph's own edges array -- payload[i] belongs to edge i (edge
-// i = the j-th slot of row b, i = nodes_index[b] + j) -- the
-// CSR-native input. bij[inverse slot] = the LINEAR source edge
-// index, so a payload follow is a plain array read, and the map
-// inverted once (slot_of_edge) turns any edge -> slot question into
-// a lookup (the SSA rename's succ-slot -> pred-entry question).
+// call, zero re-implementation. NOTE the fix branch flipped the
+// DEFAULT bijection direction there: the returned map is now
+// EDGE-INDEXED (bij[edge] = the inverse slot that edge owns); the
+// historical slot-indexed form (bij[slot] = the edge owning it) is
+// the same function's inverse_to_normal=true mode, and the _finv_
+// members below build slot-indexed maps with their own fill. The
+// forward siblings ride the one core (csr.hpp ships nothing
+// forward). Payloads are FLAT, riding the graph's own edges array --
+// payload[i] belongs to edge i (edge i = the j-th slot of row b, i =
+// nodes_index[b] + j) -- the CSR-native input. bij[inverse slot] =
+// the LINEAR source edge index (the _finv_ maps), so a payload
+// follow is a plain array read, and the map inverted once
+// (slot_of_edge) turns any edge -> slot question into a lookup (the
+// SSA rename's succ-slot -> pred-entry question).
 //
 //   make_inv_edges_bijection(forest) / make_finv_edges_bijection(forest)
 //   make_finv_edges_data(forest, payloads) /
@@ -465,7 +473,9 @@ MJZ_CX_FN pair_t<treversal_result_t<version_v>, std::vector<uintlen_t>>
 make_inv_edges_bijection(const basic_forest_t<version_v, T_> &forest) noexcept {
   // ONE DELEGATION: the backward square axis is csr.hpp's own
   // function -- called here, not re-implemented (byte behavior is
-  // the historical member's by construction: it IS the member).
+  // the historical member's by construction: it IS the member). The
+  // fix branch's contract: FORWARD-filled rows and an EDGE-INDEXED
+  // map (bij[edge] = the inverse slot that edge owns).
   return map_make_basic_inv_forest_edges_bijection<version_v>(
       forest.range(), forest.node_count());
 }

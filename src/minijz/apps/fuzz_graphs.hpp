@@ -479,19 +479,39 @@ static void fz_invfam(std::mt19937_64 &rng, KzRec &R) {
   };
   {
     auto ref = transpose_ref(sq, sqd, n);
+    // the three csr.hpp members the fix branch reworked: they fill
+    // FORWARD now (ascending rows, payloads at their slots) and the
+    // plain bijection comes back EDGE-INDEXED (bij[edge] = the inverse
+    // slot that edge owns) -- the generic family's own members below
+    // keep their historical contracts
     auto [f0, b0] = gns::map_make_basic_inv_forest_edges_bijection<V>(sq);
-    check_member("invfam: square backward plain+bij", f0, nullptr, &b0, ref,
-                 false);
+    check_member("invfam: square plain (csr, forward fill)", f0, nullptr,
+                 nullptr, ref, true);
+    {
+      ulen total = 0;
+      for (ulen u = 0; u < n; ++u)
+        total += sq[u].size();
+      bool bijok = b0.size() == total;
+      ulen lin = 0;
+      std::vector<ulen> occ(n, 0); // per-target occurrence cursors
+      for (ulen u = 0; u < n; ++u)
+        for (ulen j = 0; j < sq[u].size(); ++j, ++lin) {
+          const ulen e = sq[u][j];
+          bijok &= b0[lin] == f0.nodes_index[e] + occ[e]++;
+        }
+      R.ok(bijok, "invfam: square bij (csr, edge-indexed)");
+    }
     auto [f1, d1_] =
         gns::map_make_basic_inv_forest_edges_data<V, ulen>(sq, sqd);
-    check_member("invfam: square backward data", f1, &d1_, nullptr, ref, false);
+    check_member("invfam: square data (csr, forward fill)", f1, &d1_, nullptr,
+                 ref, true);
     auto [f2, o2] =
         gns::map_make_basic_inv_forest_edges_data_bijection<V, ulen>(sq, sqd);
     check_member("invfam: square backward both", f2, &o2.first, &o2.second, ref,
                  false);
     auto fb = gns::make_basic_inv_forest<V>(sq);
-    check_member("invfam: square backward plain", fb, nullptr, nullptr, ref,
-                 false);
+    check_member("invfam: square plain forest (csr, forward fill)", fb, nullptr,
+                 nullptr, ref, true);
     auto ff = gns::make_basic_inv_forest_forward<V>(sq);
     check_member("invfam: square forward plain", ff, nullptr, nullptr, ref,
                  true);

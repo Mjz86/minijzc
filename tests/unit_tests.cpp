@@ -1671,9 +1671,10 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
       UT(perm, "graph-inv: the bijection is a permutation of the edge space");
       bool consistent = true;
       for (ulen i = 0; i < bij.size(); ++i)
-        consistent &= f.get_edge_from(bij[i]) == inv.edges[i];
+        consistent &= inv.edges[bij[i]] == f.get_edge_from(i);
       UT(consistent,
-         "graph-inv: slot i's source edge's row == the forest's slot");
+         "graph-inv: edge i's slot carries its source row (the fix "
+         "branch's edge-indexed map)");
     }
     // forward: rows ascending, matching the universe discipline on the
     // same node count, and the flat payloads ride along (data +

@@ -298,21 +298,21 @@ static void fz_forests(std::mt19937_64 &rng, KzRec &R) {
       eq = (r[j] == rows[b][j]);
     R.ok(eq, "forest: row contents preserved");
   }
-  // the SQUARE transpose: entry e's row lists its source rows -- the
-  // square sibling fills cursors BACKWARD, so the order is DESCENDING
+  // the SQUARE transpose: entry e's row lists its source rows. The fix
+  // branch's discipline: the historical members fill FORWARD now, so the
+  // rows come out in ASCENDING source order (main's pre-decrement fill
+  // produced descending rows)
   std::vector<std::vector<ulen>> want(n);
   for (ulen b = 0; b < n; ++b)
     for (ulen e : rows[b])
       want[e].push_back(b);
   auto inv = gns::make_basic_inv_forest<V>(rows);
   for (ulen e = 0; e < n; ++e) {
-    std::vector<ulen> w = want[e];
-    std::reverse(w.begin(), w.end()); // descending source order
     auto r = inv.range()[e];
-    bool eq = ulen(r.size()) == w.size();
-    for (ulen j = 0; j < w.size() && eq; ++j)
-      eq = (r[j] == w[j]);
-    R.ok(eq, "inv forest: transpose rows, descending source order");
+    bool eq = ulen(r.size()) == want[e].size();
+    for (ulen j = 0; j < want[e].size() && eq; ++j)
+      eq = (r[j] == want[e][j]);
+    R.ok(eq, "inv forest: transpose rows, ascending source order");
   }
   // the UNIVERSE transpose: non-square relations, ascending source order
   const ulen uni = 1 + kz_pick(rng, 9);
@@ -338,9 +338,10 @@ static void fz_forests(std::mt19937_64 &rng, KzRec &R) {
   }
   // the GRAPH-TAKING mapping layer: hand the forest, get the inverse
   // WITH the edge map (the mirror of the members upstream recently
-  // added). The bijection is a permutation whose payloads follow the
-  // flat edges array; backward matches the historical member exactly;
-  // forward matches the ascending discipline; duplicates are
+  // added). The bijection is a permutation; the fix branch's default map
+  // is EDGE-INDEXED (bij[edge] = the inverse slot that edge owns) and the
+  // forest matches the historical member (which fills forward, ascending
+  // now); forward matches the ascending discipline; duplicates are
   // deterministic (the i-th repeated edge owns the i-th dup slot)
   {
     auto [inv, bij] = gns::make_inv_edges_bijection<V>(f);
@@ -357,8 +358,8 @@ static void fz_forests(std::mt19937_64 &rng, KzRec &R) {
     R.ok(perm, "graph-inv: the bijection is a permutation of the edges");
     bool consistent = true;
     for (ulen i = 0; i < bij.size(); ++i)
-      consistent &= f.get_edge_from(bij[i]) == inv.edges[i];
-    R.ok(consistent, "graph-inv: slot i names its source edge's row");
+      consistent &= inv.edges[bij[i]] == f.get_edge_from(i);
+    R.ok(consistent, "graph-inv: edge i's slot carries its source row");
     auto [invf, bijf] = gns::make_finv_edges_bijection<V>(f);
     auto wf = gns::make_basic_inv_forest_universe<V>(rows, n);
     R.ok(invf.nodes_index == wf.nodes_index && invf.edges == wf.edges,

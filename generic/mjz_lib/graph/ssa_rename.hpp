@@ -21,8 +21,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-#ifndef MJZ_SRC_GRAPH_ssa_FILE_
-#define MJZ_SRC_GRAPH_ssa_FILE_
+#ifndef MJZ_SRC_GRAPH_ssa_rename_FILE_
+#define MJZ_SRC_GRAPH_ssa_rename_FILE_
 #include "csr.hpp"
 #include "inverse.hpp"
 
@@ -408,4 +408,4 @@ calculate_merge_chain_plan(uintlen_t block, const auto &preds_row) noexcept {
 }
 
 };     // namespace mjz::ssa_ns
-#endif // MJZ_SRC_GRAPH_ssa_FILE_
+#endif // MJZ_SRC_GRAPH_ssa_rename_FILE_
