@@ -131,7 +131,8 @@ constexpr void unr_defs(Fn &fn, UnrScan &S) {
   std::vector<char> const_of_site(ni, 0);
   std::vector<uintlen_t> value_of_site(ni, 0);
   for (uint32_t b = 0; b < S.nb; ++b)
-    block_sites[b] = {(uintlen_t)fn.blocks[b].begin, (uintlen_t)fn.blocks[b].end};
+    block_sites[b] = {(uintlen_t)fn.blocks[b].begin,
+                      (uintlen_t)fn.blocks[b].end};
   for (uint32_t i = 0; i < ni; ++i) {
     const Instr &I = fn.code[i];
     if (I.dst == NONE || I.dst >= S.nv)

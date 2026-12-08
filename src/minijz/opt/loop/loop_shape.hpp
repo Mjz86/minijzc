@@ -136,7 +136,8 @@ constexpr LoopScan loop_scan(const Fn &fn, const An &A) {
   std::vector<char> const_of_site(ni, 0);
   std::vector<uintlen_t> value_of_site(ni, 0);
   for (uint32_t b = 0; b < S.nb; ++b)
-    block_sites[b] = {(uintlen_t)fn.blocks[b].begin, (uintlen_t)fn.blocks[b].end};
+    block_sites[b] = {(uintlen_t)fn.blocks[b].begin,
+                      (uintlen_t)fn.blocks[b].end};
   for (uint32_t i = 0; i < ni; ++i) {
     const Instr &I = fn.code[i];
     if (I.dst == NONE || I.dst >= S.nv)
@@ -164,8 +165,7 @@ constexpr LoopScan loop_scan(const Fn &fn, const An &A) {
     S.defb[v] = (uint32_t)C.def_block[v];
   }
   const std::vector<uintlen_t> hdrs =
-      opt_ns::census_ns::calculate_innermost_first_headers<V>(A.inner,
-                                                              A.nest);
+      opt_ns::census_ns::calculate_innermost_first_headers<V>(A.inner, A.nest);
   S.headers.resize(hdrs.size());
   for (uintlen_t i = 0; i < hdrs.size(); ++i)
     S.headers[i] = (uint32_t)hdrs[i];

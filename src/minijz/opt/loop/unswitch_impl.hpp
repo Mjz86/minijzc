@@ -170,7 +170,9 @@ constexpr void us_false_region(const Fn &fn, const LoopScan &S, UsCtx &U) {
   // narrowing copy is the pass 's own )
   const opt_ns::census_ns::census_t C{
       std::vector<uintlen_t>(S.defi.begin(), S.defi.end()),
-      std::vector<uintlen_t>(S.defb.begin(), S.defb.end()), {}, {}};
+      std::vector<uintlen_t>(S.defb.begin(), S.defb.end()),
+      {},
+      {}};
   const std::vector<char> ld =
       opt_ns::census_ns::calculate_defs_in_region_mask<V>(C, U.inL);
   U.loopdef.assign(ld.size(), 0);

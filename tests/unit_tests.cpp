@@ -2127,11 +2127,10 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     struct split_rec_t {
       uintlen_t from{}, to{}, edge_i{}, fresh{};
     };
-    const auto drive =
-        [](const std::vector<std::vector<uintlen_t>> &rows,
-           const std::vector<char> &has_phi,
-           std::vector<split_rec_t> &splits,
-           uintlen_t &plain_count) noexcept {
+    const auto drive = [](const std::vector<std::vector<uintlen_t>> &rows,
+                          const std::vector<char> &has_phi,
+                          std::vector<split_rec_t> &splits,
+                          uintlen_t &plain_count) noexcept {
       const auto forest = gns::make_basic_forest<V>(rows);
       return gns::calculate_edge_splits<V>(
           forest, has_phi,

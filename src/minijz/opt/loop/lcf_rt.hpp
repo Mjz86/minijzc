@@ -148,10 +148,9 @@ constexpr bool lcf_rt_fold(Fn &fn, OptStats &os, const LcfRtIn &In) {
     std::vector<std::vector<uintlen_t>> rows(G + 1);
     std::vector<uintlen_t> rbegin(G + 1), rend(G + 1);
     for (uint32_t b = 0; b <= G; ++b) {
-      rbegin[b] = b < G ? (uintlen_t)fn.blocks[b].begin
-                        : (uintlen_t)fn.code.size();
-      rend[b] = b < G ? (uintlen_t)fn.blocks[b].end
-                      : (uintlen_t)fn.code.size();
+      rbegin[b] =
+          b < G ? (uintlen_t)fn.blocks[b].begin : (uintlen_t)fn.code.size();
+      rend[b] = b < G ? (uintlen_t)fn.blocks[b].end : (uintlen_t)fn.code.size();
       if (b < G) {
         if (fn.succ0(b) != NONE && (uint32_t)fn.succ0(b) < G)
           rows[b].push_back((uintlen_t)fn.succ0(b));

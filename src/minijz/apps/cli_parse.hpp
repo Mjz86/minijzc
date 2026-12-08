@@ -5,8 +5,8 @@
 // parses and validates the command line without paying for the compiler;
 // the heavy interpretation lives in cli_run.hpp / app_main.hpp.
 
-#include "../base/pass_cfg.hpp"
 #include "../../mjz_lib/cmdline_import.hpp" // main_args_t + try_from_ascii
+#include "../base/pass_cfg.hpp"
 
 #include <cstdint>
 #include <cstdio>

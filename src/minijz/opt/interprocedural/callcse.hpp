@@ -144,9 +144,8 @@ constexpr bool opt_callcse(std::vector<Fn> &fns,
             ++k;
           }
           for (; k < I.args.size(); ++k)
-            fb = fb * 1315423911u +
-                 ((I.args[k] != NONE) ? (uintlen_t)I.args[k]
-                                      : opt_ns::none_v + 1u);
+            fb = fb * 1315423911u + ((I.args[k] != NONE) ? (uintlen_t)I.args[k]
+                                                         : opt_ns::none_v + 1u);
         }
         evs_store.push({.kind = opt_ns::mem_load_v,
                         .group = (uintlen_t)g,
@@ -160,9 +159,8 @@ constexpr bool opt_callcse(std::vector<Fn> &fns,
     const auto evs = evs_store.rows();
     auto may_kill = [](uintlen_t, uintlen_t, uintlen_t, uintlen_t,
                        const opt_ns::mem_event_t &) { return false; };
-    const std::vector<opt_ns::mem_hit_t> hits =
-        opt_ns::run_dom_scoped_table<V>(A.dom_tree, evs, drop_at, evs,
-                                        may_kill);
+    const std::vector<opt_ns::mem_hit_t> hits = opt_ns::run_dom_scoped_table<V>(
+        A.dom_tree, evs, drop_at, evs, may_kill);
     // ---- the replay : forward every hit load to the remembered
     // value ( the first call 's dst ) , pairing each hit with its
     // call instr in the kernel 's own DFS event order .

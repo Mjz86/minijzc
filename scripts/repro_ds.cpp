@@ -6,8 +6,7 @@ int main() {
   // the minimal shape: 2 blocks; block1 has 1 succ (block2);
   // block2 holds 2 phis; the pred edge from block1.
   // forests: succs: b0 -> (b1), b1 -> (b2), b2 -> ()
-  std::vector<std::vector<uintlen_t>> succ_rows{
-      {1}, {2}, {}};
+  std::vector<std::vector<uintlen_t>> succ_rows{{1}, {2}, {}};
   const auto succs_f = gns::make_basic_forest<V>(succ_rows);
   auto [preds_f, bij] = succs_f.make_inv_bij(3, false);
   std::vector<std::vector<uintlen_t>> phi_rows{{}, {}, {10, 11}};
@@ -29,9 +28,8 @@ int main() {
       [](uintlen_t, uintlen_t, uintlen_t, uintlen_t) noexcept {
         std::printf("CRITICAL fired\n");
       },
-      [&](uintlen_t dst, uintlen_t src, uintlen_t, uintlen_t,
-          uintlen_t, uintlen_t, uintlen_t, uintlen_t,
-          uintlen_t) noexcept {
+      [&](uintlen_t dst, uintlen_t src, uintlen_t, uintlen_t, uintlen_t,
+          uintlen_t, uintlen_t, uintlen_t, uintlen_t) noexcept {
         std::printf("copy %lu <- %lu\n", (unsigned long)dst,
                     (unsigned long)src);
       },

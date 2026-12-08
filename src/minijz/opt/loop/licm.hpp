@@ -37,10 +37,10 @@
 #include "../../ir/instr.hpp"
 #include "../analysis/an.hpp"
 #include "../opt_generic.hpp"
-#include <algorithm> // the batch apply's ascending-order sort
 #include "loop_shape.hpp" // the family helpers : innermost_headers_by_nest
-                             // + in_loop_flags ( the dedup -- licm re-rolled
-                             // both inline until this include )
+#include <algorithm>      // the batch apply's ascending-order sort
+                          // + in_loop_flags ( the dedup -- licm re-rolled
+                          // both inline until this include )
 
 // --- 9d. loop-invariant code motion
 // ------------------------------------------- Uses the lib's natural loops +
@@ -109,9 +109,9 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
       for (uint32_t b = 0; b < fn.nblocks(); ++b)
         for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i)
           if (fn.code[i].dst != NONE) {
-            defb_k[fn.code[i].dst] =
-                (fn.code[i].dst < defb_k.size()) ? (uintlen_t)b
-                                                 : opt_ns::none_v;
+            defb_k[fn.code[i].dst] = (fn.code[i].dst < defb_k.size())
+                                         ? (uintlen_t)b
+                                         : opt_ns::none_v;
             if (fn.code[i].k == K::Const) {
               kc[fn.code[i].dst] = 1;
               kv_[fn.code[i].dst] = fn.code[i].c;
@@ -176,31 +176,28 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
         }
       return std::pair{X_tables.defb, X_tables.kc};
     };
-      // the apply : commit every planned site ( the plan is in scan
-      // order ; the surgery is the old single-site commit , driven
-      // from the batch )
-      auto apply_fn =
-          [&](const mjz::opt_ns::hoist_ns::hoist_plan_t &P) noexcept {
-        // the batch 's sites carry PRE-BATCH indices : every applied
-        // site 's surgery ( erase at its index + nadd inserts at the
-        // preheader , BOTH below every later site ) shifts the
-        // remaining sites by ( nadd - 1 ) . ascending order makes the
-        // shift cumulative + uniform ( independent single-site hoists
-        // into the same preheader slot , their relative order kept by
-        // the sort 's stability ) .
-        std::vector<std::pair<uintlen_t, uintlen_t>> batch = P.sites;
-        std::stable_sort(batch.begin(), batch.end(),
-                         [](const auto &l, const auto &r) {
-                           return l.second < r.second;
-                         });
-        int64_t shift = 0;
-        for (size_t pi = 0; pi < batch.size(); ++pi) {
-          const uint32_t B = (uint32_t)batch[pi].first;
-          const uint32_t i =
-              (uint32_t)((int64_t)batch[pi].second + shift);
-          (void)B; // the hoist site's block ( the preheader move is
-                   // the same for every site )
-          Instr &I = fn.code[i];
+    // the apply : commit every planned site ( the plan is in scan
+    // order ; the surgery is the old single-site commit , driven
+    // from the batch )
+    auto apply_fn = [&](const mjz::opt_ns::hoist_ns::hoist_plan_t &P) noexcept {
+      // the batch 's sites carry PRE-BATCH indices : every applied
+      // site 's surgery ( erase at its index + nadd inserts at the
+      // preheader , BOTH below every later site ) shifts the
+      // remaining sites by ( nadd - 1 ) . ascending order makes the
+      // shift cumulative + uniform ( independent single-site hoists
+      // into the same preheader slot , their relative order kept by
+      // the sort 's stability ) .
+      std::vector<std::pair<uintlen_t, uintlen_t>> batch = P.sites;
+      std::stable_sort(
+          batch.begin(), batch.end(),
+          [](const auto &l, const auto &r) { return l.second < r.second; });
+      int64_t shift = 0;
+      for (size_t pi = 0; pi < batch.size(); ++pi) {
+        const uint32_t B = (uint32_t)batch[pi].first;
+        const uint32_t i = (uint32_t)((int64_t)batch[pi].second + shift);
+        (void)B; // the hoist site's block ( the preheader move is
+                 // the same for every site )
+        Instr &I = fn.code[i];
         // hoist: move to the preheader, right before its terminator.
         // The terminator is always the last instr, so this is guaranteed
         // to be after any phis AND after every operand def that lives in
@@ -263,15 +260,15 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
         // erase ( -1 ) and the inserts ( +nadd ) of every applied
         // site below them
         shift += (int64_t)nadd - 1;
-        }
-      };
-      // the driver : the tables rebuild + the plan + the apply , to
-      // the quiet round or the 10 cap
-      const mjz::opt_ns::hoist_ns::hoist_result_t HR =
-          mjz::opt_ns::hoist_ns::run_hoist_rounds<V>(
-              row, h, pre, inL, build_fn, apply_fn, 10, A.ib, A.ie,
-              sites_of_block, sargs, eligible);
-      changed_any |= (HR.rounds != 0);
-    }
+      }
+    };
+    // the driver : the tables rebuild + the plan + the apply , to
+    // the quiet round or the 10 cap
+    const mjz::opt_ns::hoist_ns::hoist_result_t HR =
+        mjz::opt_ns::hoist_ns::run_hoist_rounds<V>(
+            row, h, pre, inL, build_fn, apply_fn, 10, A.ib, A.ie,
+            sites_of_block, sargs, eligible);
+    changed_any |= (HR.rounds != 0);
+  }
   return changed_any;
 }

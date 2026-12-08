@@ -219,7 +219,9 @@ constexpr void rot_mark_def_sets(Fn &fn, RotCtx &R) {
   // same implicit conversion the hand roll did ) .
   const opt_ns::census_ns::census_t C{
       std::vector<uintlen_t>(R.S.defi.begin(), R.S.defi.end()),
-      std::vector<uintlen_t>(R.S.defb.begin(), R.S.defb.end()), {}, {}};
+      std::vector<uintlen_t>(R.S.defb.begin(), R.S.defb.end()),
+      {},
+      {}};
   const std::vector<char> ld =
       opt_ns::census_ns::calculate_defs_in_region_mask<V>(C, R.inL);
   R.loopdef.assign(ld.size(), 0);

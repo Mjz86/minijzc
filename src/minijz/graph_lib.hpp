@@ -26,4 +26,3 @@ using namespace mjz;
 namespace gns = mjz::graph_ns;
 inline constexpr version_t V{};
 using ulen = uintlen_t;
-

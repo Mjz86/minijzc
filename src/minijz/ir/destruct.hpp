@@ -165,8 +165,7 @@ constexpr void split_critical_edges(Fn &fn, DestrStats &ds) {
       [&](uintlen_t from, uintlen_t to, uintlen_t edge_i,
           uintlen_t /*fresh*/) noexcept {
         plan.push_back(edge_split_rec_t{
-            uint32_t(from), uint32_t(edge_i - row_start[from]),
-            uint32_t(to)});
+            uint32_t(from), uint32_t(edge_i - row_start[from]), uint32_t(to)});
       },
       [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
   for (const auto &sp : plan) {
@@ -254,8 +253,7 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   // from the lib 's own face ( make_inv_bij -- the same pairing the
   // canonical ssa_pipeline uses ; inverse_to_normal = false keeps the
   // pred edge ids in the INVERSE forest 's own space )
-  auto [preds_forest, succ_to_pred_edge] =
-      succs_forest.make_inv_bij(nb, false);
+  auto [preds_forest, succ_to_pred_edge] = succs_forest.make_inv_bij(nb, false);
   // the phi rows : block -> the phi instr indices ( in code order )
   std::vector<std::vector<uintlen_t>> phi_rows(nb);
   for (uint32_t b = 0; b < nb; ++b)
@@ -289,8 +287,7 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   // count ) , and the phi DSTS answer their OWN vregs -- the API
   // break 's native location face ( the old flat source_count +
   // phi addressing is the LIB 's own half , retired at the client ) .
-  const uint32_t vreg_count =
-      fn.nvars + (uint32_t)fn.version_base.size();
+  const uint32_t vreg_count = fn.nvars + (uint32_t)fn.version_base.size();
   // the phi count ( the forest 's edge total -- the flat phi index
   // space the lib 's source model rides )
   const uint32_t nphi = uint32_t(phis_forest.edge_count());
@@ -385,9 +382,8 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   //   remove_phi_callback : the strip ( the rebuild drops the phis ;
   //     the callback is the STRIP 's face -- nothing to do , the
   //     rebuild 's non-phi copy already retired it )
-  try { gns::destroy_ssa<V>(
+  gns::destroy_ssa<V>(
       succs_forest, preds_forest, succ_to_pred_edge, phis_forest,
-      /*source_and_phi_count*/ source_count + uintlen_t(nphi),
       /*phi_operand_source_of*/
       [&](uintlen_t phi_i, uintlen_t, uintlen_t pred_edge) noexcept {
         const uint32_t arg =
@@ -408,8 +404,8 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
       },
       /*copy_callback*/
       [&](uintlen_t dst, uintlen_t src, uintlen_t succ_edge,
-          uintlen_t pred_edge, uintlen_t, uintlen_t, uintlen_t phi_i,
-          uintlen_t, uintlen_t) noexcept {
+          uintlen_t pred_edge, uintlen_t, uintlen_t, uintlen_t phi_i, uintlen_t,
+          uintlen_t) noexcept {
         // THE TALLY FACE : the copy event lands at the pred that
         // OWNS pred_edge ( the orchestrator walked FROM -- the pred
         // block ) . THE LOCATION FACE ( the API break 's own ) :
@@ -460,9 +456,7 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
         // drops every phi -- the orchestrator 's sweep is the
         // contract face , the surgery already rides the rebuild )
       });
-  } catch (const std::exception &e) {
-    std::fprintf(stderr, "[ck] ORCH EXC: %s\n", e.what());
-  }
+
   // ---- the rebuild ( the adapter 's surgery ) --------------------------
   // p-ascending : every pred 's non-phi body + its edge copies +
   // its terminator ; the phis drop ( the strip ) ; the ranges

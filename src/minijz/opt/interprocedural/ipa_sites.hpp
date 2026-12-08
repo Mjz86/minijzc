@@ -6,8 +6,8 @@
 // they were lifted here. The passes' POLICIES stay theirs (which callee
 // qualifies, how many sites are worth a clone, the growth caps); the
 // census and the lookups are the same algorithm.
-#include "../../ir/instr.hpp"
 #include "../../graph_lib.hpp" // the census kernel (opt_ns)
+#include "../../ir/instr.hpp"
 
 #include <utility>
 #include <vector>

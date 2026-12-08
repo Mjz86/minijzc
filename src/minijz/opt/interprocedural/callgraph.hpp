@@ -378,9 +378,9 @@ constexpr bool opt_inline_one(Fn &F, const Fn &G, uint32_t ci) {
 // pass's own policy and stays. reach[] is a MASK -- the DFS order
 // the old flood computed was never observable.
 constexpr void eliminate_dead_fns(std::vector<Fn> &fns,
-                                   std::vector<std::string_view> &names,
-                                   std::vector<OptStats> &ostats,
-                                   std::vector<uint32_t> &src_index) {
+                                  std::vector<std::string_view> &names,
+                                  std::vector<OptStats> &ostats,
+                                  std::vector<uint32_t> &src_index) {
   for (;;) {
     const uint32_t n = (uint32_t)fns.size();
     std::vector<std::vector<uintlen_t>> call_rows(n);
