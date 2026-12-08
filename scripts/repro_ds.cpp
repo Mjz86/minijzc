@@ -12,20 +12,19 @@ int main() {
   auto [preds_f, bij] = succs_f.make_inv_bij(3, false);
   std::vector<std::vector<uintlen_t>> phi_rows{{}, {}, {10, 11}};
   const auto phis_f = gns::make_basic_forest<V>(phi_rows);
-  // vreg_count = 24 -> phi ids at source_count + instr idx
+  // vreg_count = 24 ; the phi dst vregs ( keyed by the FLAT phi index
+  // -- the orchestrator 's own , NOT the instr index ) .
   const uint32_t vreg_count = 24;
-  uint32_t phi_dst[12] = {0};
-  phi_dst[10] = 24; phi_dst[11] = 25; // the phi dst vregs
+  const uint32_t phi_dst[2] = {24, 25};
   gns::destroy_ssa<V>(
-      succs_f, preds_f, bij, phis_f, uintlen_t(vreg_count),
-      [&](uintlen_t phi, uintlen_t) noexcept {
+      succs_f, preds_f, bij, phis_f, uintlen_t(vreg_count) + 2,
+      /*phi_operand_source_of*/
+      [&](uintlen_t, uintlen_t, uintlen_t) noexcept {
         return uintlen_t(-1); // both args undef
       },
-      [&](uintlen_t src) noexcept {
-        if (src == uintlen_t(-1)) return uintlen_t(-1);
-        return src < uintlen_t(vreg_count)
-                   ? src
-                   : uintlen_t(phi_dst[src - uintlen_t(vreg_count)]);
+      /*phi_source_of*/
+      [&](uintlen_t phi) noexcept {
+        return uintlen_t(phi < 2 ? phi_dst[phi] : uint32_t(-1));
       },
       [](uintlen_t, uintlen_t, uintlen_t, uintlen_t) noexcept {
         std::printf("CRITICAL fired\n");
@@ -36,7 +35,11 @@ int main() {
         std::printf("copy %lu <- %lu\n", (unsigned long)dst,
                     (unsigned long)src);
       },
-      [](uintlen_t, uintlen_t, auto &&) noexcept { return; },
+      /*temp_callback -- the mint is the client 's now : the returned
+         location rides the resolver 's save + restore faces */
+      [](uintlen_t, uintlen_t, auto &&, uintlen_t) noexcept -> uintlen_t {
+        return uintlen_t(90);
+      },
       [](uintlen_t, uintlen_t, uintlen_t) noexcept {
         std::printf("remove phi\n");
       });

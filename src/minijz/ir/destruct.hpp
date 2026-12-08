@@ -264,10 +264,10 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
         phi_rows[b].push_back(i);
   // THE CANONICAL ENCODING ( the ssa_pipeline 's own ) : the phi
   // forest 's row targets are the phi 's DST VREG ids -- the lib 's
-  // own machinery indexes phis_of_block.edges[phi] by that value and
-  // mints temp ids past the var space , so the INSTR-index encoding
-  // the first draft used reads OOB ( the fixed crash ) . A dense
-  // side map carries the instr index per dense phi id .
+  // own machinery indexes phis_of_block.edges[phi] by that value ,
+  // so the INSTR-index encoding the first draft used reads OOB (
+  // the fixed crash ) . A dense side map carries the instr index
+  // per dense phi id .
   std::vector<uint32_t> phi_instr{};
   for (uint32_t b = 0; b < nb; ++b)
     for (uint32_t i : phi_rows[b])
@@ -286,10 +286,9 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   const auto phis_forest = gns::make_basic_forest<V>(phi_dst_rows);
   // THE LOCATION MODEL ( the canonical ssa_pipeline shape ) : the
   // sources are the VREGS for the ARGS ( source_count = the vreg
-  // count ) , and the phi DSTS live at source_count + phi -- the
-  // lib 's own flat source space . location_of_source maps BOTH
-  // halves into the vreg location space ( the identity for the
-  // args , the phi 's dst vreg for the phi half ) .
+  // count ) , and the phi DSTS answer their OWN vregs -- the API
+  // break 's native location face ( the old flat source_count +
+  // phi addressing is the LIB 's own half , retired at the client ) .
   const uint32_t vreg_count =
       fn.nvars + (uint32_t)fn.version_base.size();
   // the phi count ( the forest 's edge total -- the flat phi index
@@ -308,9 +307,6 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   // terminator in the rebuild below . ONE buffer per pred , in
   // orchestrator order .
   std::vector<std::vector<Instr>> edge_copies(nb);
-  // the lib 's temp locations ( minted past the source space by the
-  // resolver ) -> the minted vregs : the copy translation 's own map
-  std::vector<std::pair<uintlen_t, uint32_t>> temp_vregs{};
   // THE OPERATOR TABLES : phi index -> ( the phi 's pred rows ) ; the
   // operand lookup answers per ( phi , pred EDGE ) -- the edge ids are
   // the INVERSE forest 's ( row-major over the TARGET blocks ) , and
@@ -361,44 +357,47 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   // the phi index -> its BLOCK ( the orchestrator hands phi indices
   // by the phis_forest rows ; the block is the row owner )
 
-  // THE ORCHESTRATION . every callback is the IR surgery :
-  //   phi_operand_source_of : the ( phi , pred-edge ) -> arg vreg
-  //     ( the IR 's own t/f/a/b2 answer ; NONE rides as the lib 's
-  //     none location -- the undef -> Const 0 materialization )
-  //   location_of_source : the args are the vreg identity ; the phi
-  //     DST half ( source_count + phi ) maps to the phi 's OWN dst
-  //     vreg -- the forest 's row target ; the none location passes
-  //     through ( the resolver 's own undef discipline )
+  // THE ORCHESTRATION ( the API-break port -- the orchestrator
+  // speaks locations NATIVELY now : the phis answer their OWN dst
+  // vregs , the operands their arg vregs , and the temp mint is the
+  // CLIENT 's -- the returned location IS the fresh vreg , so the
+  // old lib-temp -> vreg translation map is RETIRED ) . every
+  // callback is the IR surgery :
+  //   phi_operand_source_of : the ( phi , succ-edge , pred-edge ) ->
+  //     the arg 's LOCATION -- the vreg itself ( the IR 's own
+  //     t/f/a/b2 answer ; NONE rides as the lib 's none location --
+  //     the undef -> Const 0 materialization )
+  //   phi_source_of : the phi 's OWN location -- its dst vreg ( the
+  //     forest 's row target )
   //   critical_edge_callback : the splits are DONE ( split_critical
   //     _edges ran first -- the adapter 's own , its plan face ) ;
   //     after the split every phi-block pred is single-succ , so the
   //     orchestrator never fires this -- the seat is EMPTY by
   //     construction . the seat stays ( the orchestrator 's own
   //     contract ) and asserts the invariant .
-  //   copy_callback : the emission -- ONE resolved copy at its pred
-  //   temp_callback : the cycle temp mint ( the anon vreg with the
-  //     cycle 's first-location lineage -- the same naming the old
-  //     greedy mint carried )
+  //   copy_callback : the emission -- ONE resolved copy at its pred .
+  //     the locations arrive as vregs ( the args ' identity , the
+  //     phi dsts ' own , the minted temps ' own ) or the none --
+  //     no translation layer is left
+  //   temp_callback : the cycle temp mint -- the anon vreg with the
+  //     cycle 's first-location lineage ( the same naming the old
+  //     greedy mint carried ) , RETURNED as the temp 's location
   //   remove_phi_callback : the strip ( the rebuild drops the phis ;
   //     the callback is the STRIP 's face -- nothing to do , the
   //     rebuild 's non-phi copy already retired it )
   try { gns::destroy_ssa<V>(
       succs_forest, preds_forest, succ_to_pred_edge, phis_forest,
-      /*source_count*/ source_count,
+      /*source_and_phi_count*/ source_count + uintlen_t(nphi),
       /*phi_operand_source_of*/
-      [&](uintlen_t phi_i, uintlen_t pred_edge) noexcept {
+      [&](uintlen_t phi_i, uintlen_t, uintlen_t pred_edge) noexcept {
         const uint32_t arg =
             arg_of(phi_i, uint32_t(preds_forest.edges[pred_edge]));
         return arg == uint32_t(NONE) ? uintlen_t(uintlen_t(-1))
                                      : uintlen_t(arg);
       },
-      /*location_of_source*/
-      [&](uintlen_t src) noexcept -> uintlen_t {
-        if (src == uintlen_t(-1))
-          return src; // the none location : the resolver 's undef face
-        if (src < source_count)
-          return src; // an arg source : the vreg identity
-        return uintlen_t(phis_forest.edges[src - source_count]);
+      /*phi_source_of*/
+      [&](uintlen_t phi_i) noexcept {
+        return uintlen_t(phis_forest.edges[phi_i]);
       },
       /*critical_edge_callback*/
       [&](uintlen_t, uintlen_t, uintlen_t from, uintlen_t to) noexcept {
@@ -413,57 +412,47 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
           uintlen_t, uintlen_t) noexcept {
         // THE TALLY FACE : the copy event lands at the pred that
         // OWNS pred_edge ( the orchestrator walked FROM -- the pred
-        // block ) . THE LOCATION TRANSLATION : the args + the phi
-        // dsts arrive as vregs ; the resolver 's temps ( minted past
-        // the source space ) ride the minted-vreg map ; none is the
-        // undef location ( the Const 0 materialization ) . THE
-        // SINGLE-SUCC GATE : the old wrapper 's own -- a multi-succ
-        // pred reaching a phi block is the both-arms-one-target
-        // domain , the ckpt-43 record 's hole ( nothing today ) .
+        // block ) . THE LOCATION FACE ( the API break 's own ) :
+        // dst / src arrive as VREGS -- the args ' identity , the phi
+        // dsts ' own , the minted temps ' own -- or the none ( the
+        // undef location , the Const 0 materialization ) . the old
+        // translation layer ( the lib-temp map + the three-way
+        // vreg_of ) is RETIRED . THE SINGLE-SUCC GATE : the old
+        // wrapper 's own -- a multi-succ pred reaching a phi block
+        // is the both-arms-one-target domain , the ckpt-43 record
+        // 's hole ( nothing today ) .
         const uint32_t P =
             uint32_t(preds_forest.edges[pred_edge]); // the SOURCE pred
         (void)succ_edge;
         (void)phi_i;
         if (succs_forest.index_range()[P].size() != 1)
           return; // not a single-succ pred : no edge copies today
-        const auto vreg_of = [&](uintlen_t loc) -> uint32_t {
-          if (loc == uintlen_t(-1))
-            return uint32_t(NONE); // the undef location
-          if (loc < source_count)
-            return uint32_t(loc); // a vreg
-          if (loc < source_count + uintlen_t(nphi))
-            return uint32_t(
-                phis_forest.edges[loc - source_count]); // a phi dst
-          for (const auto &t : temp_vregs) // a resolver temp
-            if (t.first == loc)
-              return t.second;
-          return uint32_t(NONE); // unreachable : every location maps
-        };
-        const uint32_t dst_v = vreg_of(dst), src_v = vreg_of(src);
         if (src == uintlen_t(-1)) { // the undef arg : Const 0
           edge_copies[P].push_back(
-              {.k = K::Const, .dst = dst_v, .c = 0});
+              {.k = K::Const, .dst = uint32_t(dst), .c = 0});
           return;
         }
         edge_copies[P].push_back(
-            {.k = K::Copy, .dst = dst_v, .a = src_v});
+            {.k = K::Copy, .dst = uint32_t(dst), .a = uint32_t(src)});
       },
       /*temp_callback*/
-      [&](uintlen_t lib_temp, uintlen_t,
-          auto &&cycle_locations) noexcept {
+      [&](uintlen_t, uintlen_t, auto &&cycle_locations,
+          uintlen_t) noexcept -> uintlen_t {
         // the cycle 's own provenance ( the first location 's base --
         // the naming the old greedy mint 's base_of carried ) . the
-        // SAVE + RESTORE copies are the resolver 's own emissions
-        // ( they ride copy_callback with this temp 's location ) --
-        // the mint records the translation , nothing to emit here .
+        // mint IS the temp 's location now ( the API break 's own
+        // face ) : the fresh anon vreg , RETURNED -- the save +
+        // restore copies are the resolver 's own emissions ( they
+        // ride copy_callback with this vreg as their location ) ,
+        // the mint records the lineage , nothing to emit here .
         uint32_t base = 0;
         for (uintlen_t v : cycle_locations) {
           base = fn.base_of(uint32_t(v));
           break;
         }
         const uint32_t temp = new_anon_vreg(fn, base);
-        temp_vregs.emplace_back(lib_temp, temp);
         ++cycles_broken;
+        return uintlen_t(temp);
       },
       /*remove_phi_callback*/
       [](uintlen_t, uintlen_t, uintlen_t) noexcept {
