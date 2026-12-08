@@ -145,6 +145,11 @@ MJZ_RUNNER_FN RunOut run_prog(const std::vector<Fn> &fns, uint64_t step_limit,
       stack.back().has[I.dst] = 1;
       break;
     case K::Copy:
+      if (I.dst >= stack.back().val.size() || I.a >= stack.back().val.size())
+        std::fprintf(
+            stderr, "OOB copy: fn=%u blk=%u dst=%u a=%u valsize=%zu nvars=%u\n",
+            cur_fn, cur_blk, I.dst, I.a, stack.back().val.size(),
+            fns[cur_fn].nvars);
       stack.back().val[I.dst] = stack.back().val[I.a];
       stack.back().has[I.dst] = 1;
       break;

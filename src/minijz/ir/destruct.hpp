@@ -295,25 +295,12 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   // the phi count ( the forest 's edge total -- the flat phi index
   // space the lib 's source model rides )
   const uint32_t nphi = uint32_t(phis_forest.edge_count());
-  (void)nphi;
-  // the phi event table the operand lookup reads : the lib asks
-  // "which SOURCE ( vreg ) flows into phi on pred edge E" -- the IR
-  // 's Phi carries its two args by PRED BLOCK id ( a / b2 against
-  // t / f ) , so the adapter holds the ( phi , pred-edge ) -> arg
-  // table as its own face . the location half : every source vreg IS
-  // a location ( vregs are the IR 's slots -- the identity map )
-  struct PhiArg {
-    uint32_t pred_edge{}, arg{}; // arg NONE -> the undef location
-  };
-  std::vector<PhiArg> phi_args{};
-  phi_args.reserve(size_t(nphi) * 2);
   // the rebuild snapshot : the code rebuild reads OLD coordinates
   // ( the orchestrator 's callbacks mint into the NEW vector while
   // the phi reads still use the old spans )
   const std::vector<Block> old_blocks = fn.blocks;
   std::vector<Instr> nc{};
   nc.reserve(fn.code.size() + 16);
-  uint32_t self_copies = 0, zeros = 0, cycles_broken = 0;
   // the per-edge emission site : the orchestrator fires the copy
   // events for pred P 's edge when it walks P -- the adapter
   // buffers them per pred block ( the mint order of the temps rides
@@ -321,20 +308,14 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   // terminator in the rebuild below . ONE buffer per pred , in
   // orchestrator order .
   std::vector<std::vector<Instr>> edge_copies(nb);
-  std::vector<uint32_t> edge_temps(nb); // cycle temps minted at this pred
-  // THE OPERATOR TABLES : phi index -> ( the phi 's pred rows ) ;
-  // the operand lookup answers per ( phi , pred EDGE ) -- the edge
-  // ids are the FOREST 's ( row-major over succ_rows ) , so the
-  // adapter precomputes pred-edge -> pred BLOCK for the row lookup .
-  std::vector<uint32_t> pred_edge_to_block(succ_to_pred_edge.size() + 8, 0);
-  {
-    uintlen_t pe = 0;
-    for (uint32_t t = 0; t < nb; ++t)
-      for (uintlen_t e : preds_forest.index_range()[t]) {
-        (void)e;
-        pred_edge_to_block[pe++] = t;
-      }
-  }
+  // the lib 's temp locations ( minted past the source space by the
+  // resolver ) -> the minted vregs : the copy translation 's own map
+  std::vector<std::pair<uintlen_t, uint32_t>> temp_vregs{};
+  // THE OPERATOR TABLES : phi index -> ( the phi 's pred rows ) ; the
+  // operand lookup answers per ( phi , pred EDGE ) -- the edge ids are
+  // the INVERSE forest 's ( row-major over the TARGET blocks ) , and
+  // the inverse forest 's own EDGE VALUE is the pred block ( the row
+  // owner is the TARGET , the value is the SOURCE ) .
   // the ( phi , pred-block ) -> arg answer : the IR 's own Phi shape
   // ( t / f are the pred ids ; a / b2 the args on those preds )
   auto arg_of = [&](uintlen_t phi_i, uint32_t pred_b) noexcept {
@@ -345,20 +326,49 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
       return I.b2;
     return uint32_t(NONE);
   };
+  // THE SOURCE SPACE ( the orchestrator 's own ) : source_count = the
+  // vreg count ( the arg sources , location = the vreg identity ) ;
+  // the phi DSTS live at source_count + phi ( the dense phi index ) ,
+  // location = the phi 's OWN dst vreg ( the forest 's row target ) .
+  const uintlen_t source_count = uintlen_t(vreg_count);
+  // THE PAIR CENSUS ( the old wrapper 's own ledger , stated BEFORE the
+  // walk ) : the resolved pair set the orchestrator will emit -- the
+  // self copies the resolver 's graph face drops , the undef args the
+  // emission materializes as Const 0 . THE SINGLE-SUCC GATE : the old
+  // wrapper collected a pred 's pairs only when the pred was
+  // single-succ -- the both-arms-one-target cbr domain stays the
+  // ckpt-43 record 's own hole ( such a pred emits nothing today ) .
+  uint32_t pair_count = 0, self_copies = 0, zeros = 0, cycles_broken = 0;
+  for (uint32_t from = 0; from < nb; ++from) {
+    if (succs_forest.index_range()[from].size() != 1)
+      continue; // not a single-succ pred : no edge copies today
+    const uintlen_t se = *succs_forest.index_range()[from].begin();
+    const uintlen_t to = succs_forest.edges[se];
+    if (to >= nb || phis_forest.index_range()[to].empty())
+      continue;
+    const uint32_t pe = uint32_t(succ_to_pred_edge[se]);
+    const uint32_t pred_b = uint32_t(preds_forest.edges[pe]); // the SOURCE
+    for (uintlen_t phi_e : phis_forest.index_range()[to]) {
+      const uint32_t dst = uint32_t(phis_forest.edges[phi_e]);
+      const uint32_t arg = arg_of(phi_e, pred_b);
+      ++pair_count;
+      if (arg != uint32_t(NONE) && arg == dst)
+        ++self_copies;
+      if (arg == uint32_t(NONE))
+        ++zeros;
+    }
+  }
   // the phi index -> its BLOCK ( the orchestrator hands phi indices
   // by the phis_forest rows ; the block is the row owner )
-  std::vector<uint32_t> phi_block(size_t(nphi) + 1, 0);
-  {
-    uintlen_t k = 0;
-    for (uint32_t b = 0; b < nb; ++b)
-      for (uintlen_t i : phi_rows[b])
-        phi_block[k++] = b;
-  }
+
   // THE ORCHESTRATION . every callback is the IR surgery :
   //   phi_operand_source_of : the ( phi , pred-edge ) -> arg vreg
   //     ( the IR 's own t/f/a/b2 answer ; NONE rides as the lib 's
   //     none location -- the undef -> Const 0 materialization )
-  //   location_of_source : the identity ( vregs are the slots )
+  //   location_of_source : the args are the vreg identity ; the phi
+  //     DST half ( source_count + phi ) maps to the phi 's OWN dst
+  //     vreg -- the forest 's row target ; the none location passes
+  //     through ( the resolver 's own undef discipline )
   //   critical_edge_callback : the splits are DONE ( split_critical
   //     _edges ran first -- the adapter 's own , its plan face ) ;
   //     after the split every phi-block pred is single-succ , so the
@@ -372,25 +382,24 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   //   remove_phi_callback : the strip ( the rebuild drops the phis ;
   //     the callback is the STRIP 's face -- nothing to do , the
   //     rebuild 's non-phi copy already retired it )
-  // the succ-edge id -> pred block ( the forest 's edges are
-  // row-major over the succ rows : the owning row IS the pred )
-  std::vector<uint32_t> succ_edge_pred(succs_forest.edge_count() + 1, 0);
-  for (uint32_t p = 0; p < nb; ++p)
-    for (uintlen_t e : succs_forest.index_range()[p])
-      succ_edge_pred[e] = p;
   try { gns::destroy_ssa<V>(
       succs_forest, preds_forest, succ_to_pred_edge, phis_forest,
-      /*source_count*/ uintlen_t(fn.nvars +
-                                 uint32_t(fn.version_base.size())),
+      /*source_count*/ source_count,
       /*phi_operand_source_of*/
       [&](uintlen_t phi_i, uintlen_t pred_edge) noexcept {
         const uint32_t arg =
-            arg_of(phi_i, pred_edge_to_block[uint32_t(pred_edge)]);
+            arg_of(phi_i, uint32_t(preds_forest.edges[pred_edge]));
         return arg == uint32_t(NONE) ? uintlen_t(uintlen_t(-1))
                                      : uintlen_t(arg);
       },
       /*location_of_source*/
-      [](uintlen_t src) noexcept { return src; },
+      [&](uintlen_t src) noexcept -> uintlen_t {
+        if (src == uintlen_t(-1))
+          return src; // the none location : the resolver 's undef face
+        if (src < source_count)
+          return src; // an arg source : the vreg identity
+        return uintlen_t(phis_forest.edges[src - source_count]);
+      },
       /*critical_edge_callback*/
       [&](uintlen_t, uintlen_t, uintlen_t from, uintlen_t to) noexcept {
         // post-split invariant : a multi-succ pred never reaches a
@@ -404,44 +413,57 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
           uintlen_t, uintlen_t) noexcept {
         // THE TALLY FACE : the copy event lands at the pred that
         // OWNS pred_edge ( the orchestrator walked FROM -- the pred
-        // block ) ; the emission is ONE Copy ( or the Const 0 for
-        // the undef location -- the lib 's none ) .
-        const uint32_t P = pred_edge_to_block[uint32_t(pred_edge)];
+        // block ) . THE LOCATION TRANSLATION : the args + the phi
+        // dsts arrive as vregs ; the resolver 's temps ( minted past
+        // the source space ) ride the minted-vreg map ; none is the
+        // undef location ( the Const 0 materialization ) . THE
+        // SINGLE-SUCC GATE : the old wrapper 's own -- a multi-succ
+        // pred reaching a phi block is the both-arms-one-target
+        // domain , the ckpt-43 record 's hole ( nothing today ) .
+        const uint32_t P =
+            uint32_t(preds_forest.edges[pred_edge]); // the SOURCE pred
         (void)succ_edge;
-        const uint32_t dst_v = uint32_t(dst), src_v = uint32_t(src);
-        if (phi_i != uintlen_t(-1) && dst_v == src_v &&
-            src_v != uint32_t(NONE)) {
-          ++self_copies; // d <- d : the no-op the resolver skipped
-          return;
-        }
-        if (src == uintlen_t(uint32_t(NONE))) { // undef -> Const 0
+        (void)phi_i;
+        if (succs_forest.index_range()[P].size() != 1)
+          return; // not a single-succ pred : no edge copies today
+        const auto vreg_of = [&](uintlen_t loc) -> uint32_t {
+          if (loc == uintlen_t(-1))
+            return uint32_t(NONE); // the undef location
+          if (loc < source_count)
+            return uint32_t(loc); // a vreg
+          if (loc < source_count + uintlen_t(nphi))
+            return uint32_t(
+                phis_forest.edges[loc - source_count]); // a phi dst
+          for (const auto &t : temp_vregs) // a resolver temp
+            if (t.first == loc)
+              return t.second;
+          return uint32_t(NONE); // unreachable : every location maps
+        };
+        const uint32_t dst_v = vreg_of(dst), src_v = vreg_of(src);
+        if (src == uintlen_t(-1)) { // the undef arg : Const 0
           edge_copies[P].push_back(
               {.k = K::Const, .dst = dst_v, .c = 0});
-          ++zeros;
           return;
         }
         edge_copies[P].push_back(
             {.k = K::Copy, .dst = dst_v, .a = src_v});
       },
       /*temp_callback*/
-      [&](uintlen_t, uintlen_t succ_edge,
+      [&](uintlen_t lib_temp, uintlen_t,
           auto &&cycle_locations) noexcept {
         // the cycle 's own provenance ( the first location 's base --
-        // the naming the old greedy mint 's base_of carried )
+        // the naming the old greedy mint 's base_of carried ) . the
+        // SAVE + RESTORE copies are the resolver 's own emissions
+        // ( they ride copy_callback with this temp 's location ) --
+        // the mint records the translation , nothing to emit here .
         uint32_t base = 0;
         for (uintlen_t v : cycle_locations) {
           base = fn.base_of(uint32_t(v));
           break;
         }
         const uint32_t temp = new_anon_vreg(fn, base);
-        // the mint lands at the edge 's pred block : the succ edge id
-        // is row-major over the succ rows -- walk it back to its pred
-        const uint32_t P = succ_edge_pred[uint32_t(succ_edge)];
-        edge_copies[P].push_back(
-            {.k = K::Copy, .dst = temp,
-             .a = uint32_t(*cycle_locations.begin())});
+        temp_vregs.emplace_back(lib_temp, temp);
         ++cycles_broken;
-        return;
       },
       /*remove_phi_callback*/
       [](uintlen_t, uintlen_t, uintlen_t) noexcept {
@@ -452,7 +474,6 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   } catch (const std::exception &e) {
     std::fprintf(stderr, "[ck] ORCH EXC: %s\n", e.what());
   }
-  (void)edge_temps;
   // ---- the rebuild ( the adapter 's surgery ) --------------------------
   // p-ascending : every pred 's non-phi body + its edge copies +
   // its terminator ; the phis drop ( the strip ) ; the ranges
@@ -473,15 +494,13 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   }
   fn.code = std::move(nc);
   fn.recompute_preds();
-  // THE TALLIES ( the same ledger the old wrapper kept ) : the copies
-  // are the emitted non-self , non-zero events + one per broken cycle
-  // ( the temp 's own save ) ; the old wrapper counted the RESOLVED
-  // pair set ( pcs size - self - zeros + cycles ) -- the resolver emits
-  // exactly that many events , so the two ledgers agree .
-  uint32_t emitted = 0;
-  for (uint32_t p = 0; p < nb; ++p)
-    emitted += uint32_t(edge_copies[p].size());
-  ds.copies += emitted - zeros - self_copies + cycles_broken;
+  // THE TALLIES ( the same ledger the old wrapper kept ) : the pair
+  // census - the self copies the resolver 's graph face drops - the
+  // undef args the Const 0 materialization retires + one temp per
+  // broken cycle . the prewalk stated the census on the SAME pair
+  // set the orchestrator emits , so the ledger is the old wrapper 's
+  // own formula on the old wrapper 's own numbers .
+  ds.copies += pair_count - self_copies - zeros + cycles_broken;
   ds.zeros += zeros;
   ds.self_copies += self_copies;
   ds.cycles_broken += cycles_broken;

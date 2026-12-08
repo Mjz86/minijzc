@@ -37,6 +37,7 @@
 #include "../../ir/instr.hpp"
 #include "../analysis/an.hpp"
 #include "../opt_generic.hpp"
+#include <algorithm> // the batch apply's ascending-order sort
 #include "loop_shape.hpp" // the family helpers : innermost_headers_by_nest
                              // + in_loop_flags ( the dedup -- licm re-rolled
                              // both inline until this include )
@@ -79,6 +80,16 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
       uint32_t nv{};
     };
     LicmTables X_tables{};
+    // the site stream + the eligibility mask : REBUILT by build_fn
+    // every round ( the batch 's erase / insert shifts the code vector ,
+    // so a site row captured before the batch would plan whatever
+    // instruction now sits at a retired index -- the same per-round
+    // rescan the old one-site driver carried ; the kernel reads these
+    // through its const refs AFTER build_fn ran , so the mutation is
+    // the refresh channel ) .
+    std::vector<char> eligible{};
+    std::vector<std::vector<uintlen_t>> sargs{};
+    std::vector<std::vector<uintlen_t>> sites_of_block{};
     // THE hoist_ns FLIP : the 10-round one-site-at-a-time loop is
     // the lib's hoist fixpoint driver ( opt_ns::hoist_ns::
     // run_hoist_rounds -- the s68 batch 's kernel ) : build_fn
@@ -110,24 +121,23 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
       X_tables.kc = std::move(kc);
       X_tables.kv = std::move(kv_);
       X_tables.nv = fn.nvars + (uint32_t)fn.version_base.size();
-      return std::pair{X_tables.defb, X_tables.kc};
-    };
       // ---- the eligibility mask (the POLICY half): pure instrs with a
-      // def, not control/print/phis, nt-independent div safety (a CONSTANT
-      // divisor outside {0, -1} is the one context-free safety -- nt
-      // proofs are control-flow-sensitive), no arena/stdin/call. The
-      // invariance predicate and the scan discipline are the kernel 's
-      // ( opt_ns::hoist_ns::calculate_hoist_plan -- the plan batch ) ;
-      // the round driver ( run_hoist_rounds ) recomputes the tables
-      // after every applied plan and stops at the quiet round or the
-      // 10 cap .
+      //      def, not control/print/phis, nt-independent div safety (a
+      //      CONSTANT divisor outside {0, -1} is the one context-free
+      //      safety -- nt proofs are control-flow-sensitive), no
+      //      arena/stdin/call. The invariance predicate and the scan
+      //      discipline are the kernel's ( opt_ns::hoist_ns::
+      //      calculate_hoist_plan -- the plan batch ) ; the round
+      //      driver ( run_hoist_rounds ) recomputes the tables after
+      //      every applied plan and stops at the quiet round or the
+      //      10 cap .
       auto U = [](uint32_t v) {
         return v == NONE ? opt_ns::none_v : (uintlen_t)v;
       };
       const uint32_t n = (uint32_t)fn.code.size();
-      std::vector<char> eligible(n, 0);
-      std::vector<std::vector<uintlen_t>> sargs(n);
-      std::vector<std::vector<uintlen_t>> sites_of_block(fn.nblocks());
+      eligible.assign(n, 0);
+      sargs.assign(n, std::vector<uintlen_t>{});
+      sites_of_block.assign(fn.nblocks(), std::vector<uintlen_t>{});
       for (uint32_t bb = 0; bb < fn.nblocks(); ++bb)
         for (uint32_t i = fn.blocks[bb].begin; i < fn.blocks[bb].end; ++i) {
           sites_of_block[bb].push_back(i);
@@ -164,14 +174,30 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
           eligible[i] = 1;
           sargs[i] = {U(I.a), U(I.b2)};
         }
+      return std::pair{X_tables.defb, X_tables.kc};
+    };
       // the apply : commit every planned site ( the plan is in scan
       // order ; the surgery is the old single-site commit , driven
       // from the batch )
       auto apply_fn =
           [&](const mjz::opt_ns::hoist_ns::hoist_plan_t &P) noexcept {
-        for (size_t pi = 0; pi < P.sites.size(); ++pi) {
-          const uint32_t B = (uint32_t)P.sites[pi].first;
-          const uint32_t i = (uint32_t)P.sites[pi].second;
+        // the batch 's sites carry PRE-BATCH indices : every applied
+        // site 's surgery ( erase at its index + nadd inserts at the
+        // preheader , BOTH below every later site ) shifts the
+        // remaining sites by ( nadd - 1 ) . ascending order makes the
+        // shift cumulative + uniform ( independent single-site hoists
+        // into the same preheader slot , their relative order kept by
+        // the sort 's stability ) .
+        std::vector<std::pair<uintlen_t, uintlen_t>> batch = P.sites;
+        std::stable_sort(batch.begin(), batch.end(),
+                         [](const auto &l, const auto &r) {
+                           return l.second < r.second;
+                         });
+        int64_t shift = 0;
+        for (size_t pi = 0; pi < batch.size(); ++pi) {
+          const uint32_t B = (uint32_t)batch[pi].first;
+          const uint32_t i =
+              (uint32_t)((int64_t)batch[pi].second + shift);
           (void)B; // the hoist site's block ( the preheader move is
                    // the same for every site )
           Instr &I = fn.code[i];
@@ -233,9 +259,12 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
             fn.blocks[x].end += nadd;
         }
         os.hoisted++;
-      } // for pi
+        // the batch 's index shift : the remaining sites ride the
+        // erase ( -1 ) and the inserts ( +nadd ) of every applied
+        // site below them
+        shift += (int64_t)nadd - 1;
+        }
       };
-
       // the driver : the tables rebuild + the plan + the apply , to
       // the quiet round or the 10 cap
       const mjz::opt_ns::hoist_ns::hoist_result_t HR =
@@ -243,6 +272,6 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
               row, h, pre, inL, build_fn, apply_fn, 10, A.ib, A.ie,
               sites_of_block, sargs, eligible);
       changed_any |= (HR.rounds != 0);
-  } // for h
+    }
   return changed_any;
 }
