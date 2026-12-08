@@ -1,0 +1,57 @@
+# Prerequisites
+*.d
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+*.dll
+
+# Fortran module files
+*.mod
+*.smod
+
+# Compiled Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+/mjz_lib
+*.pdb
+/build
+
+# emitted backend artifacts (--run/--emit)
+#*.mbc
+#*.mbc.lst
+#*.out.tmp
+#*.in.tmp
+#/examples/showcase.c
+#/examples/showcase.s
+#/demos/*.c
+#/tests/*.c
+#/demos/*.s
+#/tests/*.s
+*.exe
+build/
+/minijz
+/build-ho
+/build-vs
+/build-win
+/build-ninja/CMakeFiles
+/build-ninja
+# every preset binaryDir (build-ninja, build-gcc, build-clang, ...)
+/build-*
