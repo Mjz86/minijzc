@@ -134,7 +134,6 @@ constexpr void icf_serialize(const Fn &G, uint32_t self, CM &&cm,
 // against the previous map. The seeding, the serialization policy
 // (what "identical" means) and the round cap stay here.
 
-
 // The kernel's canon face (opt_ns::refine_by_keys) takes SCALAR keys;
 // these signatures are variable-length vectors, and hashing them to
 // one uint64 could collide two different signatures into one fold --
@@ -143,8 +142,8 @@ constexpr void icf_serialize(const Fn &G, uint32_t self, CM &&cm,
 // the class head -- rep-of-first-equal, the same contract the kernel's
 // sort face gives its scalar keys.
 static bool icf_refine(const std::vector<std::vector<uint64_t>> &keys,
-                        const std::vector<char> &cand,
-                        std::vector<uintlen_t> &rep) {
+                       const std::vector<char> &cand,
+                       std::vector<uintlen_t> &rep) {
   const uint32_t n = uint32_t(rep.size());
   std::vector<uintlen_t> by_key{}; // the candidates, id-ascending
   for (uint32_t f = 0; f < n; ++f)

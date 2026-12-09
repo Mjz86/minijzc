@@ -79,7 +79,7 @@ struct CEmit {
   char buf[192]{};
   bool ra{};
   std::vector<int32_t> arr_of{};
-  uint32_t last_src{NONE};  // the running line:col comment state
+  uint32_t last_src{NONE}; // the running line:col comment state
   bool saw_exit{};
   uint32_t last_instr{NONE}; // last EMITTED instr (the ends_ret test)
 
@@ -317,8 +317,7 @@ struct CEmit {
         B op = left ? D.b : flip(D.b); // normalize: v on the left
         char btxt[40];
         if (bound >= 0 && bound <= 3037000499ll)
-          std::snprintf(btxt, sizeof btxt, "(uint64_t)%lld",
-                        (long long)bound);
+          std::snprintf(btxt, sizeof btxt, "(uint64_t)%lld", (long long)bound);
         else
           std::snprintf(btxt, sizeof btxt, "UINT64_C(0x%016llx)",
                         (unsigned long long)(uint64_t)bound);
@@ -398,9 +397,9 @@ struct CEmit {
           put("  if (" + V(I.a) + " == INT64_MIN) { printf(\"TRAP\\n\"); " +
               trap_stmt + "; }\n");
         else if (!bc)
-          put("  if (" + V(I.b2) + " == 0 || (" + V(I.a) +
-              " == INT64_MIN && " + V(I.b2) +
-              " == -1)) { printf(\"TRAP\\n\"); " + trap_stmt + "; }\n");
+          put("  if (" + V(I.b2) + " == 0 || (" + V(I.a) + " == INT64_MIN && " +
+              V(I.b2) + " == -1)) { printf(\"TRAP\\n\"); " + trap_stmt +
+              "; }\n");
         std::snprintf(buf, sizeof buf, "  %s = %s %s %s;\n", D(I.dst).c_str(),
                       V(I.a).c_str(), op, V(I.b2).c_str());
         put(buf);
@@ -434,16 +433,14 @@ struct CEmit {
                         D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
         put(buf);
       } else {
-        std::snprintf(buf, sizeof buf, "  %s = (%s %s %s);\n",
-                      D(I.dst).c_str(), V(I.a).c_str(), cmp_txt(I.b),
-                      V(I.b2).c_str());
+        std::snprintf(buf, sizeof buf, "  %s = (%s %s %s);\n", D(I.dst).c_str(),
+                      V(I.a).c_str(), cmp_txt(I.b), V(I.b2).c_str());
         put(buf);
       }
       break;
     }
     case K::Print:
-      std::snprintf(buf, sizeof buf,
-                    "  printf(\"%%lld\\n\", (long long)%s);\n",
+      std::snprintf(buf, sizeof buf, "  printf(\"%%lld\\n\", (long long)%s);\n",
                     V(I.a).c_str());
       put(buf);
       break;
@@ -455,8 +452,7 @@ struct CEmit {
       put("  return 0;\n");
       break;
     case K::Alloc:
-      if (I.dst < nv &&
-          arr_of[I.dst] >= 0) { // local: zero-fill a stack array
+      if (I.dst < nv && arr_of[I.dst] >= 0) { // local: zero-fill a stack array
         std::snprintf(buf, sizeof buf, "  memset(%s, 0, sizeof %s);\n",
                       arr_name(arr_of[I.dst]).c_str(),
                       arr_name(arr_of[I.dst]).c_str());
@@ -468,8 +464,7 @@ struct CEmit {
       }
       break;
     case K::Load:
-      if (I.a < nv &&
-          arr_of[I.a] >= 0) { // local array: direct + bounds check
+      if (I.a < nv && arr_of[I.a] >= 0) { // local array: direct + bounds check
         emit_arr_bounds(I);
         std::snprintf(buf, sizeof buf, "  %s = %s[%s];\n", D(I.dst).c_str(),
                       arr_name(arr_of[I.a]).c_str(), V(I.b2).c_str());
@@ -485,8 +480,7 @@ struct CEmit {
       }
       break;
     case K::Store:
-      if (I.a < nv &&
-          arr_of[I.a] >= 0) { // local array: direct + bounds check
+      if (I.a < nv && arr_of[I.a] >= 0) { // local array: direct + bounds check
         emit_arr_bounds(I);
         std::snprintf(buf, sizeof buf, "  %s[%s] = %s;\n",
                       arr_name(arr_of[I.a]).c_str(), V(I.b2).c_str(),
@@ -514,8 +508,7 @@ struct CEmit {
       }
       break;
     case K::Input:
-      std::snprintf(buf, sizeof buf, "  %s = mjz_input();\n",
-                    D(I.dst).c_str());
+      std::snprintf(buf, sizeof buf, "  %s = mjz_input();\n", D(I.dst).c_str());
       put(buf);
       break;
     case K::Depth: // frames incl. main: mjz_depth counts CALLEES (main=0),
@@ -532,8 +525,8 @@ struct CEmit {
       std::string as{};
       for (size_t k = 0; k < I.args.size(); ++k)
         as += k ? ", " + V(I.args[k]) : V(I.args[k]);
-      std::snprintf(buf, sizeof buf, "  %s = mjz_f%u(%s);\n",
-                    D(I.dst).c_str(), (unsigned)I.c, as.c_str());
+      std::snprintf(buf, sizeof buf, "  %s = mjz_f%u(%s);\n", D(I.dst).c_str(),
+                    (unsigned)I.c, as.c_str());
       put(buf);
       break;
     }
@@ -739,8 +732,7 @@ struct CEmit {
     }
     if (T.a < nv && P.kc[T.a]) { // constant condition: a static Br
       maybe_comment(ti);
-      return route1(P.kv[T.a] != 0 ? T.t : T.f,
-                    fall_of(S, SP.pos[b], cont));
+      return route1(P.kv[T.a] != 0 ? T.t : T.f, fall_of(S, SP.pos[b], cont));
     }
     const uint32_t fall = fall_of(S, SP.pos[b], cont);
     const PosNeg pn = branch_texts(ti);
@@ -784,7 +776,7 @@ struct CEmit {
   // barrier: a jump back to the loop's restart is the loop's own edge,
   // not part of this arm)
   void reach_avoid(std::vector<char> &mask, uint32_t start, uint32_t j,
-                  const std::vector<char> &bar) {
+                   const std::vector<char> &bar) {
     if (start == j || start == NONE || start >= fn.nblocks() || bar[start])
       return;
     std::vector<uint32_t> stack{start};
@@ -1144,7 +1136,7 @@ struct CEmit {
       if ((TU.t == h || TU.f == h) && SP.pos[u] == maxp) {
         const uint32_t e = TU.t == h ? TU.f : TU.t;
         if (e != h && e != NONE && !L[e]) {
-            const uint32_t after = after_of(S, SP.pos[h], L, cont);
+          const uint32_t after = after_of(S, SP.pos[h], L, cont);
           const PosNeg pn = branch_texts(term_of(u));
           ctxs.push_back({h, after});
           maybe_comment(ti);
@@ -1163,7 +1155,7 @@ struct CEmit {
     if (TH.k == K::Cbr && TH.t != NONE && TH.f != NONE &&
         !L[TH.t] != !L[TH.f]) {
       const uint32_t stay = L[TH.t] ? TH.t : TH.f; // the in-loop arm
-      const uint32_t e = L[TH.t] ? TH.f : TH.t;   // the leave arm
+      const uint32_t e = L[TH.t] ? TH.f : TH.t;    // the leave arm
       uint32_t bm = NONE; // the body's first layout member
       for (uint32_t x = 0; x < nb; ++x)
         if (L[x] && x != h && (bm == NONE || SP.pos[x] < SP.pos[bm]))

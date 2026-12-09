@@ -2084,9 +2084,7 @@ static void fz_exits(std::mt19937_64 &rng, KzRec &R) {
   std::vector<std::pair<uintlen_t, uintlen_t>> want{};
   bool wran = true;
   {
-    const auto in_l = [&](ulen i) noexcept {
-      return i < inL.size() && inL[i];
-    };
+    const auto in_l = [&](ulen i) noexcept { return i < inL.size() && inL[i]; };
     ulen edge_run = 0; // the flat slot cursor, the CSR row order
     for (ulen b = 0; b < nb && wran; ++b) {
       const ulen row_begin = edge_run;

@@ -92,7 +92,7 @@ constexpr uint32_t loop_single_exit_target(const Fn &fn, uint32_t nb,
       });
   if (!ran || bad)
     return NONE; // an inner both-arms-out cbr / divergent exits
-  return X; // NONE when the loop never exits
+  return X;      // NONE when the loop never exits
 }
 
 // K == 0 (the test provably false on entry): the header terminator

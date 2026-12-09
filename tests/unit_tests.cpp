@@ -2360,9 +2360,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     uintlen_t got1 = 0;
     UT(opt_ns::for_each_exit_edge(
            g, inL, 2, none_v, none_v,
-           [&](uintlen_t, uintlen_t, uintlen_t to) noexcept {
-             ++got1;
-           }) && got1 == 1,
+           [&](uintlen_t, uintlen_t, uintlen_t to) noexcept { ++got1; }) &&
+           got1 == 1,
        "exits: the primary edge (b1's slot 0) is skipped, the other stays");
     UT(!opt_ns::for_each_exit_edge(
            g, inL, none_v, 3, none_v,

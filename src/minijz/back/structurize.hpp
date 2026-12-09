@@ -90,10 +90,10 @@
 #include <vector>
 
 struct StructPlan {
-  std::vector<uint32_t> pos{}; // block -> position in P.order (NONE)
+  std::vector<uint32_t> pos{};      // block -> position in P.order (NONE)
   std::vector<uint32_t> ib{}, ie{}; // CLEANED dominance intervals
   gns::basic_forest_t<V, std::vector<ulen>> loops{}; // CLEANED, per header
-  std::vector<uint32_t> pdom{}; // CLEANED immediate post-dominator / NONE
+  std::vector<uint32_t> pdom{};       // CLEANED immediate post-dominator / NONE
   std::vector<char> goto0{}, goto1{}; // the removed-list arm masks
   // the engine's whole answer, moved in ( the removed list + reason
   // row , the frontiers , the region stack + member rows , the
@@ -113,9 +113,7 @@ struct StructPlan {
   }
   // the removed-edge census : the goto territory's size ( the
   // emitter 's diagnostics read it )
-  uint32_t n_removed() const {
-    return uint32_t(sese.removed_edges.size());
-  }
+  uint32_t n_removed() const { return uint32_t(sese.removed_edges.size()); }
 };
 
 inline StructPlan make_struct_plan(const Fn &fn, const EmitPlan &P) {
