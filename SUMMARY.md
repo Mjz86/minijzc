@@ -1,98 +1,134 @@
-# SUMMARY — checkpoint 44: the destroy_ssa API-break port (every
-# site rewritten, the history rebuilt on the newly re-created
-# minijzc upstream)
+# SUMMARY — checkpoint 45: the C backend's structure analysis (the
+# while / do-while / for(;;) / if-else emitter, with the flat fallback)
 
-The user's ask this session: "rewrite all destroy ssa sites, zip
-the two repos, the history only on the newly minijzc". Delivered:
-the author's destroy_ssa API break (3f9f12d + his fix round
-9d35f98) is merged, EVERY consumer site in both trees is rewritten
-onto the published contract, the batteries are green on both repos,
-and the minijzc history is cut fresh on the new upstream root.
+The user's ask this session: comparing the emitted C against the
+Ghidra decompilation of its own compiled binary — "can u make minijzc
+do a better job st structuring its blocks". Delivered: the C backend
+now STRUCTURES the destroyed CFG instead of flattening it to a
+label/goto soup. The showcase sample (the digit-fold loop) went from
 
-## 1. The API break (what changed upstream)
+    if (0 >= r0) goto L5; ... L1:; body; if (r3 >= r0) goto L7;
+    goto L1; L5:; ... L3:; ... L7:; r0 = r1; goto L3;
 
-origin/fix moved b1df1e5 → 3f9f12d ("destroy_ssa API break") and
-then → 9d35f98 ("fix"). The new contract of gns::destroy_ssa:
+to the Ghidra shape:
 
-* phi_source_of(phi) → the phi's OWN location (was: location_of_
-  source(source_count + phi) — the flat-addressing translation layer
-  is GONE from the client face).
-* phi_operand_source_of(phi, succ_edge, pred_edge) → the operand's
-  LOCATION, directly (was: a source id fed through location_of_
-  source; now takes both edges of the bijection pair).
-* temp_callback(succ_edge, pred_edge, cycle, mint_ordinal) → the
-  minted temp location: the CLIENT mints now (was: the kernel minted
-  lib-space ids past source_count*2+edges and the client translated
-  them — the whole translation layer retired).
-* The return: {copies, temps: the COUNT} (was: the end of the
-  kernel's temp id space).
+    if (0 < r0) { inits; do { body } while ((r3 < r0)); tail
+    } else { inits }
+    prints...
 
-The author's 3f9f12d tree DID NOT COMPILE (the re-take pattern,
-round ten): phi_row declared after phi_fn used it; the braced
-return no lambda can deduce; emit_move's phi_i/phi_slot undeclared
-after the phi_fn refactor; the body's 3-arg temp call contradicting
-his own 4-arg requires. His 9d35f98 fixed it HIS way (phi_fn
-retired, the pair inline, temp_count++ as the ordinal). Per the
-recipe HIS kernel rides verbatim; we add exactly ONE correction:
-MJZ_UNUSED on source_and_phi_count (the strict -O2 face fires
--Wunused-parameter otherwise — the parameter is the client's
-bookkeeping face, nothing in the kernel reads it).
+and across the 37-file committed corpus the goto-label jumps drop
+290 -> 159 (45%), with 79 structured constructs emitted (13 while,
+17 do-while, 14 for(;;), 35 if-blocks). Every battery is green.
 
-## 2. The rewritten sites (all of them)
+## 1. What shipped
 
-String (fix @ c035349): ssa_pipeline.hpp destroy() — the shared
-harness (identity model: phi_source_of = source_count + phi, the
-client mint reproduces the old kernel id space first_temp + i, the
-temps_ret count check); ssa_destruct_test.hpp — the swap-cycle
-round (save/restore/plain 2/2/2 on the same minted ids, temps_end
-== 2 the count); s57_parallel_copies.hpp 57d (the fuzzer's own
-mint + the count check); s61_main_gaps.hpp (the phi-pair cycle
-speaks locations 10/11 natively, the mint answers a fresh slot);
-instantiate_check.hpp (the no-op gate temp answers uintlen_t).
+* **back/structurize.hpp** (NEW): the structure analysis — the
+  successor/CSR build, dominators (Lengauer-Tarjan) -> DFS intervals
+  (the O(1) dominates), the natural-loop member rows per header, and
+  the one part the SSA analysis never needed: immediate
+  POST-dominators (every block with no successor roots the reversed
+  CFG through a virtual exit, the same dominator kernel answers the
+  if/join table). Everything from the same mjz_lib kernels an.hpp
+  runs; nothing IR-shaped.
+* **emit_c_impl.hpp** (rewritten around a CEmit struct): the shared
+  tables/naming and the per-instruction printer are members so the
+  structured walk and the flat fallback emit IDENTICAL instruction
+  text. The body now runs THE STRUCTURED WALK first: constructs claim
+  block sets and emit synchronously; every walk scans the layout in
+  order and a block's textual fallthrough is the walk's next pending
+  member. The shapes, each an EXACT-TEXT claim about control flow:
+  - L3 `do..while` — the rotated loop (the test closes the header,
+    the stay arm is the dead latch; "dead" includes the coalesced
+    self-copy).
+  - L2 `do..while` — the bottom-tested loop (the single back edge
+    closes the latch, the latch is last in layout order).
+  - L1 `while` — only when the header's pre-terminator instrs are
+    all dead (testing first is then the same program; the fused
+    compare is the only instr and it IS the branch text).
+  - L4 `for(;;) { h..; if (!c) break/goto; }` — the guarded loop
+    with a LIVE header (its instrs must run before the test).
+  - L6 `for(;;)` — the catch-all: restart edges map to `continue`,
+    exits to `break`/goto.
+  - the if/else diamond — the arms are the forward reachability from
+    each branch target bounded by the immediate post-dominator (the
+    join) and the ENCLOSING loop headers (the wrap-around barrier);
+  - the dead diamond — both arms one all-dead Br-to-the-join block
+    (the unrolled-test shape): the branch is not code, nothing emits;
+  - the terminal-arm if — one arm never comes back (the tce
+    sel-dispatch guards, `if (sel) goto next; MJZ_RET(k);`): the
+    other arm must be the construct's next text.
+  Loop-exit and loop-restart edges map to `break` and `continue`
+  (innermost only — that is what C can express); everything else
+  keeps goto/label routing. Backward-in-layout goto targets get
+  their labels precomputed (the flat path's mark_referenced_blocks
+  discipline), excluding the loop back edges (those are continue).
 
-minijzc (main @ 60063bf): src/minijz/ir/destruct.hpp — the adapter
-(the phi forest's row targets ARE the locations; the operand
-callback answers the arg vregs directly; the temp mint RETURNS the
-fresh anon vreg with the cycle's first-location lineage — the
-temp_vregs map + the three-way vreg_of translation are RETIRED
-whole). scripts/repro_ds.cpp (ported; the old sketch's instr-index
-keying fixed to the flat phi index).
+## 2. The correctness spine (what the fuzzing proved)
 
-## 3. The history rebuild (the user's own bar)
+Three miscompile classes were caught by the native gate
+(--fuzz-native builds the .c at -O0/-O2 and byte-compares against
+the oracle) and fixed before landing:
 
-The minijzc GitHub repo was orphaned and re-created (60c3444
-"Initial commit" + df48e19 ".gitignore"). The author re-took the
-round-9 session himself (cf693a2 — blob-identical to our 37cfad9
-tree). The local main was RE-CUT at origin/main: the history is now
-Initial → .gitignore → cf693a2 → 60063bf (the port) + the
-session-wrap docs on top — NOTHING of the old
-orphaned 175-commit line is reachable, and nothing was pushed (no
-credentials). The zip's .git carries exactly the new line.
+1. **The half-emitted construct**: a construct whose inner walk
+   failed left its text half-out and the walk fell back to plain
+   emission ON TOP of it (unbalanced braces, seed 625). Constructs
+   now return a three-way verdict (0 no-match / 1 emitted / 2
+   FATAL) and a fatal propagates all the way out — the whole fn
+   re-runs flat.
+2. **The re-entered header**: the do-while/for forms keep the
+   header inside their walk set; the walk re-ran try_loop on it
+   forever (stack overflow, seed 641). The walk takes a banned-
+   header parameter for exactly those.
+3. **The implicit fall**: any construct whose OTHER arm is empty
+   (then-only ifs, dead diamonds) "falls out" to whatever text comes
+   next — which is only valid if that text is the join, never the
+   loop-back (seed 607's double print: the continuation gate sat
+   AFTER the emission, bailed with the guard's text already out,
+   and the walk re-emitted it). Every implicit-fall gate now runs
+   BEFORE a single line is written; a bail leaves nothing behind.
+   The same session fixed the terminal-arm reach (a join-bounded
+   start that begins AT the join is empty — not terminal — the
+   vacuous arm swallowed a loop exit, seed 641 again).
 
-## 4. The batteries (both repos, on the author's final kernel)
+Also: fuzz_run.hpp's native gate now auto-saves its repro
+(.mjz/.flags/.in) on a BUILD failure exactly like the differential
+gate — the native-gate repros that found all three bugs needed it.
 
-String: 12 suites 0 failed (destruction paths 63), graph fuzz 60s
-rounds seeds 1/4 ~2.28M checks each 0 fails, the 60s ASAN round
-clean, the strict warning face ZERO at -O2 (-Werror, the full
-recipe set). minijzc: build clean, units 6507/0, selftest 208/0,
-demo 206/0, PARITY 146/146 BYTE-IDENTICAL vs the pre-merge baseline
-(the corpus + debugger tours + --demo + the pass-statistics
-report), fuzz 300 seeds (1–300) + 300 (301–600) 0 mismatches,
-kernel fuzz 30000 0 fails, fuzz parity 1–300 OK, stress ALL PASS.
+## 3. The batteries (all green, final tree)
 
-The step-loop converged: the post-correction fetch answered no new
-upstream commits on either repo.
+units 6507/0; parity 146/146 byte-identical vs the pre-change
+baseline (the committed corpus x 3 flag variants + the debugger
+tours + --demo + the report); selftest 208/0 (demos + fuzz 200);
+differential fuzz 1-300 and 301-600 0 mismatches; fuzz parity 1-300
+OK (old vs new, modulo timing); THREE random-pass-config native
+windows (601-700, 701-800, 801-900, 100 seeds each, C+asm at
+-O0/-O2 against the oracle, tape and all) 0 mismatches after the
+fixes; kernel fuzz 30000 seeds 0 failures; stress ALL PASS. The
+committed examples/general.c + showcase.c artifacts are regenerated
+(their old text predated the current vendored-String regalloc too —
+the slot renumbering in the diff is that, the construct shapes are
+this session).
 
-This box is GCC-only (no clang++/clang-format): all builds ran g++
--std=c++2a; the LLVM 80-col shape was kept by hand where the
-formatter was unavailable.
+## 4. The state of the trees
 
-## 5. The state of the trees
+minijzc: main at this session's commit on top of the author's
+17a42af (unpushed, no credentials; the zip's .git carries it). The
+vendored String clone at mjz_lib is origin/fix @ 53fd856 (the
+author's re-land base — the API the current upstream compiles
+against; the local String tip 5c71cc9 with the canon fixes RETIRES
+collect_exit_edges and does NOT build this tree). String: fix at
+5c71cc9 locally, NOT touched this session (the task was minijzc
+only). This box is GCC-only (no cmake/clang): the multi-TU build
+runs from the hand-rolled build/Makefile (-j1, the OOM trap), the
+cx proofs were compile-checked in the single-TU form.
 
-String: fix at ec521bd, seven commits past origin/fix @ 9d35f98,
-unpushed (the zip's .git carries it). minijzc: main at the session
-wrap, two commits past origin/main @ cf693a2 (the port 60063bf + the
-docs), on the NEW root only.
-own .git rides the minijzc zip). build/ artifacts are scratch
-(untracked); build/minijz.baseline_prebreak is the parity baseline
-saved BEFORE the port — keep it for the next session's parity runs.
+## 5. Open threads
+
+* The tce dispatch chains keep goto-exits for the shared tails
+  (a jump into another construct's braces works but reads rough);
+  a follow-up could give shared tails their own fall-through.
+* The structurer bails whole-fn flat on any fatal — the rarer
+  irreducible shapes pay for the whole function. Fine for now
+  (correct output, just unstructured).
+* The standing ckpt-44 threads (the s71 fuzz round, the author's
+  next re-take, the both-arms-one-target cbr domain) unchanged.

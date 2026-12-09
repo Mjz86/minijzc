@@ -973,6 +973,26 @@ extracting them would just move the policy around):
   rewrite, grouped by SCC.
 - **argpromo / constcall / callcse / fnspec** — IPO rewrite rules
   over the call graph (1.5) and the const/alias/interval kernels.
+- **emit_c's structurer (back/structurize.hpp + the walk in
+  emit_c_impl.hpp)** — CFG-to-structured-C reconstruction: the same
+  dominator/natural-loop kernels the SSA analysis runs (Lengauer-
+  Tarjan 1.2, the interval natural loops 1.4) plus the multiple-exit
+  post-dominator variant for the if/join table, deciding which
+  while / do-while / for(;;) / if-else shape a destroyed block soup
+  re-enters. **Shape recognition is the classic structural-analysis
+  program** (Sharir 1980; the if/else+join via immediate post-
+  dominators is Cifuentes' decompilation framework, 1994); every
+  construct emitted is an EXACT-TEXT claim: a `while` only when the
+  header's pre-terminator instrs are all dead (testing first is the
+  same program), a `do..while` only with the bottom test at the
+  header or a dead latch, the if-arms bounded by the join and the
+  enclosing loop headers, an implicit fall verified to land on the
+  join, a terminal arm (the tce dispatch guards) allowed to have no
+  join at all. Break/continue map the loop-exit/restart edges; any
+  routing the text cannot express (a jump whose target never got a
+  label, a half-emitted construct) fails the whole pass and the flat
+  pre-structuring emitter re-runs — the .c is always a faithful copy
+  of the CFG, structured where provably exact, flat otherwise.
 
 ---
 

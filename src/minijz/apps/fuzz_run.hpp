@@ -281,6 +281,8 @@ static bool fuzz_one(long seed, FuzzCtx &ctx, FuzzStats &F) {
   if (ctx.dump && seed >= ctx.from + ctx.n - 2) {
     std::lock_guard<std::mutex> lk(ctx.mu);
     std::fprintf(stderr, "=== SEED %ld ===\n%s\n", seed, src.c_str());
+    std::fprintf(stderr, "=== CFG %ld: %s\n", seed,
+                 describe_cfg(fuzz_cfg_for(seed, ctx.random_configs)).c_str());
     std::string tape{};
     for (val_t v : g.ins)
       tape += std::to_string(v) + " ";
@@ -479,6 +481,21 @@ static bool fuzz_one(long seed, FuzzCtx &ctx, FuzzStats &F) {
             std::lock_guard<std::mutex> lk(ctx.mu);
             std::printf("NATIVE BUILD FAILED seed %ld (%s -O%s)\n", seed,
                         tags[ti], lvl);
+            // same auto-save as the differential gate: a broken emission
+            // needs its exact repro (.mjz + .flags + .in) to shrink
+            {
+              std::string stem2 =
+                  ctx.out_dir + "/fuzz_fail_" + std::to_string(seed);
+              write_file(stem2 + ".mjz", src);
+              write_file(stem2 + ".flags",
+                         "# repro: ./minijz " + stem2 + ".mjz --stdin=" +
+                             stem2 + ".in " + describe_cfg(cfg) + "\n");
+              std::string t2{};
+              for (val_t v : g.ins)
+                t2 += std::to_string(v) + "\n";
+              write_file(stem2 + ".in", t2);
+              std::printf("saved   : %s.mjz / .flags / .in\n", stem2.c_str());
+            }
             ++g_checks;
             ++g_fails;
             ctx.mismatches.fetch_add(1);

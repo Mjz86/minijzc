@@ -27,6 +27,16 @@
 // fewer declarations. (The x64 backend, with its fixed 5-register
 // pool, does spill; see emit_x64.hpp.)
 //
+// THEORY (how the body is shaped): the destroyed CFG is structured, not
+// flattened -- back/structurize.hpp recognizes the while / do-while /
+// for(;;) / if-else shapes over the EmitPlan layout and the body walks
+// them with braces; break/continue map the loop-exit and loop-restart
+// edges; whatever the analysis cannot shape keeps goto/label routing,
+// and any anomaly aborts the structured pass and re-runs the flat
+// pre-structuring emitter (labels only when referenced, fallthrough
+// gotos elided over P.next) -- the C text is always a faithful copy of
+// the CFG, structured where provably exact, flat otherwise.
+//
 // CONSUMERS: cli_run.hpp writes the .c artifact; the output must stay
 // valid as BOTH C and C++ (the autodetected driver prefers clang++).
 

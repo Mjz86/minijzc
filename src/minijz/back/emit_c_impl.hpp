@@ -5,7 +5,7 @@
 // tu/backends.cpp in the multi-TU build (external definition) — include
 // it nowhere else.
 //
-// PHASES (emit_c_fn per Fn; emit_c assembles the whole program):
+// PHASES (CEmit::run per Fn; emit_c assembles the whole program):
 //   * tables: make_emit_plan; cdefi/nuse; the xor-elision pre-pass (a
 //     fused (v^INT64_MIN vs const) compare's single-use xor drops).
 //   * naming: D()/SN() print r%u (slot home, regalloc on) or v%u; V()
@@ -16,13 +16,29 @@
 //   * declarations: one int64_t per slot WRITTEN by non-dead code, and
 //     NO initializers -- SSA dominance plus destruction's Const-0
 //     materialization of undef phi args guarantees write-before-read.
-//   * body over P.order: labels only when refd; fallthrough gotos
-//     elided; Const is real code only for multi-def slots; arithmetic
-//     casts through uint64_t (wrap UB-free); div/mod guarded BEFORE the
-//     UB (a callee trap must exit(1) -- `return` would resume the
-//     caller); shifts masked &63; MulHi via unsigned __int128; Cbr
-//     fuses its compare, folding the NOT in (neg_txt) and printing the
-//     unsigned xor pattern readably; array ops hit the stack local
+//   * body: THE STRUCTURED EMISSION FIRST (walk_structured): the
+//     structure analysis (back/structurize.hpp: dominance intervals,
+//     natural loops, immediate post-dominators) recognizes the loop and
+//     branch shapes over the same P.order layout and emits while /
+//     do-while / for(;;) / if-else with braces; break/continue map the
+//     loop-exit and loop-restart edges; EVERY construct is an exact
+//     claim about control flow the tables prove (a `while` only when
+//     the header's pre-terminator instrs are all dead, so testing
+//     first is the same program; a `do...while` only with the bottom
+//     test at the header or a dead latch; an if-join is the immediate
+//     post-dominator). Whatever the analysis cannot shape — irreducible
+//     edges, jumps into construct middles, multi-entry loops — keeps
+//     goto/label routing, and ANY anomaly (a jump whose target never
+//     received a label, a block the walk could not place) aborts the
+//     whole structured pass and re-runs THE FLAT BODY verbatim: the
+//     pre-structuring emitter (labels only when refd, fallthrough gotos
+//     elided over P.next), byte-identical to what shipped before it.
+//     Const is real code only for multi-def slots; arithmetic casts
+//     through uint64_t (wrap UB-free); div/mod guarded BEFORE the UB (a
+//     callee trap must exit(1) -- `return` would resume the caller);
+//     shifts masked &63; MulHi via unsigned __int128; Cbr fuses its
+//     compare, folding the NOT in (neg_txt) and printing the unsigned
+//     xor pattern readably; array ops hit the stack local
 //     (bounds-checked unless nt) or the mjz_* helpers; a trailing Ret
 //     suppresses the fallthrough tail.
 //   * emit_c: use_arr/use_in/use_stk scan -> prelude, prototypes
@@ -39,6 +55,7 @@
 #include "../ir/instr.hpp"
 #include "emit_plan.hpp"
 #include "stack_alloc.hpp"
+#include "structurize.hpp"
 
 #include <string>
 #include <string_view>
@@ -46,48 +63,79 @@
 
 #define MJZ_EMIT_FN // runtime-only (string building): plain in both modes
 
-MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
-                                  bool multi_fn, const SrcMap &SM,
-                                  std::string_view fname) {
-  EmitPlan P = make_emit_plan(fn);
-  const uint32_t nv = fn.nvars + (uint32_t)fn.version_base.size();
-  // def index (for the unsigned-compare pretty-printer below)
-  std::vector<uint32_t> cdefi(nv, NONE);
-  std::vector<uint32_t> nuse(nv, 0);
-  for (uint32_t b0 = 0; b0 < fn.nblocks(); ++b0)
-    for (uint32_t i0 = fn.blocks[b0].begin; i0 < fn.blocks[b0].end; ++i0)
-      if (fn.code[i0].dst != NONE && fn.code[i0].dst < nv)
-        cdefi[fn.code[i0].dst] = i0;
-  for (uint32_t b0 = 0; b0 < fn.nblocks(); ++b0)
-    for (uint32_t i0 = fn.blocks[b0].begin; i0 < fn.blocks[b0].end; ++i0) {
-      for (uint32_t o : {fn.code[i0].a, fn.code[i0].b2, fn.code[i0].c2})
-        if (o != NONE && o < nv)
-          ++nuse[o];
-      for (uint32_t o : fn.code[i0].args)
-        if (o != NONE && o < nv)
-          ++nuse[o];
-    }
-  // the (v ^ INT64_MIN) unsigned-compare base matcher, shared by the
-  // elide pre-pass and the branch pretty-printer below (one definition --
-  // the ckpt-31 dedup wave; the two used-to-be copies could drift)
-  auto xorbase = [&](uint32_t o) -> uint32_t {
-    if (o == NONE || o >= nv || cdefi[o] == NONE)
+// The per-function emitter as one object: the shared tables/naming and
+// the per-instruction printer are members so the structured walk and
+// the flat fallback emit IDENTICAL instruction text (the flat body is
+// the pre-structuring emitter, kept verbatim as the safety net).
+struct CEmit {
+  const Fn &fn;
+  const EmitPlan &P;
+  const SrcMap &SM;
+  bool is_main{}, multi_fn{};
+  uint32_t nv{};
+  std::vector<uint32_t> cdefi{}, nuse{};
+  std::vector<char> elide{};
+  std::string s{};
+  char buf[192]{};
+  bool ra{};
+  std::vector<int32_t> arr_of{};
+  uint32_t last_src{NONE};  // the running line:col comment state
+  bool saw_exit{};
+  uint32_t last_instr{NONE}; // last EMITTED instr (the ends_ret test)
+
+  CEmit(const Fn &f, const EmitPlan &p, const SrcMap &sm)
+      : fn(f), P(p), SM(sm) {}
+
+  // ---------------- indentation -------------------------------------------
+  // ind counts brace levels (1 = the fn body). put() prefixes one line
+  // with the level's blanks; the flat body runs at ind==1, where put()
+  // adds nothing and every line keeps its historical two-space shape.
+  uint32_t ind{1};
+  std::string pad() const { return std::string(2 * (ind - 1), ' '); }
+  void put(std::string_view txt) {
+    s += pad();
+    s += txt;
+  }
+
+  // ---------------- the shared tables -------------------------------------
+  void build_tables() {
+    nv = fn.nvars + (uint32_t)fn.version_base.size();
+    // def index (for the unsigned-compare pretty-printer below)
+    cdefi.assign(nv, NONE);
+    nuse.assign(nv, 0);
+    for (uint32_t b0 = 0; b0 < fn.nblocks(); ++b0)
+      for (uint32_t i0 = fn.blocks[b0].begin; i0 < fn.blocks[b0].end; ++i0)
+        if (fn.code[i0].dst != NONE && fn.code[i0].dst < nv)
+          cdefi[fn.code[i0].dst] = i0;
+    for (uint32_t b0 = 0; b0 < fn.nblocks(); ++b0)
+      for (uint32_t i0 = fn.blocks[b0].begin; i0 < fn.blocks[b0].end; ++i0) {
+        for (uint32_t o : {fn.code[i0].a, fn.code[i0].b2, fn.code[i0].c2})
+          if (o != NONE && o < nv)
+            ++nuse[o];
+        for (uint32_t o : fn.code[i0].args)
+          if (o != NONE && o < nv)
+            ++nuse[o];
+      }
+    // the (v ^ INT64_MIN) unsigned-compare base matcher (shared by the
+    // elide pre-pass here and the branch pretty-printer below)
+    auto xorbase = [&](uint32_t o) -> uint32_t {
+      if (o == NONE || o >= nv || cdefi[o] == NONE)
+        return NONE;
+      const Instr &X = fn.code[cdefi[o]];
+      if (X.k != K::Bin || X.b != B::Xor)
+        return NONE;
+      if (X.a == NONE || X.a >= nv || X.b2 == NONE || X.b2 >= nv)
+        return NONE;
+      if (P.kc[X.b2] && P.kv[X.b2] == INT64_MIN)
+        return X.a;
+      if (P.kc[X.a] && P.kv[X.a] == INT64_MIN)
+        return X.b2;
       return NONE;
-    const Instr &X = fn.code[cdefi[o]];
-    if (X.k != K::Bin || X.b != B::Xor)
-      return NONE;
-    if (X.a == NONE || X.a >= nv || X.b2 == NONE || X.b2 >= nv)
-      return NONE;
-    if (P.kc[X.b2] && P.kv[X.b2] == INT64_MIN)
-      return X.a;
-    if (P.kc[X.a] && P.kv[X.a] == INT64_MIN)
-      return X.b2;
-    return NONE;
-  };
-  std::vector<char> elide(fn.code.size(), 0); // xor elided by the pretty form
-  { // pre-pass: every fused Cbr whose compare matches the (v^MIN vs const)
+    };
+    // pre-pass: every fused Cbr whose compare matches the (v^MIN vs const)
     // unsigned pattern and whose xor operand has this compare as its ONLY
     // use -> the xor assignment is elided (the if reads v directly)
+    elide.assign(fn.code.size(), 0);
     for (uint32_t b0 = 0; b0 < fn.nblocks(); ++b0)
       for (uint32_t i0 = fn.blocks[b0].begin; i0 < fn.blocks[b0].end; ++i0) {
         const Instr &C = fn.code[i0];
@@ -103,34 +151,34 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
         if (xo < nv && nuse[xo] == 1 && cdefi[xo] != NONE)
           elide[cdefi[xo]] = 1;
       }
+    // home naming: r%u (allocated slot) when register allocation ran,
+    // v%u (one local per vreg, "SSA-like") with --no-regalloc / -O0
+    ra = !fn.slot_of.empty();
+    // stack-local arrays (analysis ran on the SSA form): vreg -> entry
+    arr_of.assign(nv, -1);
+    for (size_t k = 0; k < fn.stk_arrays.size(); ++k)
+      for (uint32_t v : fn.stk_arrays[k].vregs)
+        if (v < nv)
+          arr_of[v] = (int32_t)k;
   }
-  std::string s{};
-  char buf[192];
-  // home naming: r%u (allocated slot) when register allocation ran,
-  // v%u (one local per vreg, "SSA-like") with --no-regalloc / -O0
-  const bool ra = !fn.slot_of.empty();
-  auto D = [&](uint32_t v) -> std::string { // home of a DEF/write (vreg id)
+
+  // ---------------- naming ------------------------------------------------
+  std::string D(uint32_t v) { // home of a DEF/write (vreg id)
     if (ra)
       std::snprintf(buf, sizeof buf, "r%u", (unsigned)slot_id(fn, v));
     else
       std::snprintf(buf, sizeof buf, "v%u", (unsigned)v);
     return std::string(buf);
-  };
-  auto SN = [&](uint32_t slot) -> std::string { // name of a SLOT index
+  }
+  std::string SN(uint32_t slot) { // name of a SLOT index
     std::snprintf(buf, sizeof buf, ra ? "r%u" : "v%u", (unsigned)slot);
     return std::string(buf);
-  };
-  // stack-local arrays (analysis ran on the SSA form): vreg -> entry index
-  std::vector<int32_t> arr_of(nv, -1);
-  for (size_t k = 0; k < fn.stk_arrays.size(); ++k)
-    for (uint32_t v : fn.stk_arrays[k].vregs)
-      if (v < nv)
-        arr_of[v] = (int32_t)k;
-  auto arr_name = [&](size_t k) -> std::string {
+  }
+  std::string arr_name(size_t k) {
     return "mjz_s" + std::to_string(fn.stk_arrays[k].root);
-  };
+  }
   // operand text: inlined literal or variable (consts are always inlined)
-  auto V = [&](uint32_t v) -> std::string {
+  std::string V(uint32_t v) {
     if (v == NONE)
       return "0";
     if (v < nv && P.kc[v]) {
@@ -143,8 +191,8 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
       return std::string(buf);
     }
     return D(v);
-  };
-  auto cmp_txt = [](B b) -> const char * {
+  }
+  static const char *cmp_txt(B b) {
     switch (b) {
     case B::Lt:
       return "<";
@@ -159,11 +207,11 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
     default:
       return "!=";
     }
-  };
+  }
   // negation of a comparison (for branches that fall through on the true
-  // arm): `if (!(a < b)) goto L;` becomes `if (a >= b) goto L;` — the NOT of
-  // a compare is trivially combinable into the compare itself
-  auto neg_txt = [](B b) -> const char * {
+  // arm): `if (!(a < b)) goto L;` becomes `if (a >= b) goto L;` — the NOT
+  // of a compare is trivially combinable into the compare itself
+  static const char *neg_txt(B b) {
     switch (b) {
     case B::Lt:
       return ">=";
@@ -178,34 +226,1073 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
     default:
       return "==";
     }
-  };
+  }
   // the local-array bounds check the Load/Store arms shared verbatim
   // (the ckpt-33 dedup); nt: the alias analysis PROVED the index in
   // range, so the check is skipped
-  auto emit_arr_bounds = [&](const Instr &I) {
+  void emit_arr_bounds(const Instr &I) {
     if (!I.nt) {
       std::snprintf(buf, sizeof buf,
                     "  if (%s < 0 || %s >= %lld) { printf(\"TRAP\\n\"); "
                     "exit(1); }\n",
                     V(I.b2).c_str(), V(I.b2).c_str(),
                     (long long)fn.stk_arrays[arr_of[I.a]].len);
-      s += buf;
+      put(buf);
     }
+  }
+
+  // the line:col comment whenever the source location CHANGES (one
+  // comment per run of instrs from one source statement)
+  void maybe_comment(uint32_t i) {
+    const Instr &I = fn.code[i];
+    if (SM.ok() && I.src != NONE && I.src != last_src) {
+      char lb[48];
+      if (SM.at(I.src, lb, sizeof lb)) {
+        std::string t = "  /* ";
+        t += lb;
+        t += " */\n";
+        put(t);
+      }
+      last_src = I.src;
+    }
+  }
+
+  // ---------------- the branch condition texts ----------------------------
+  // Both bodies print a two-way branch the same way: the TRUE-arm text
+  // (pos) and its negation (neg). Fused Cbrs read the comparison's
+  // operands (with the (v^INT64_MIN)-vs-const unsigned pattern in its
+  // readable signed form); unfused ones test the vreg against 0.
+  // Callers handle constant conditions themselves (a static target is
+  // a Br, not an if).
+  struct PosNeg {
+    std::string pos{}, neg{};
   };
+  PosNeg branch_texts(uint32_t ci) {
+    const Instr &I = fn.code[ci];
+    PosNeg out{};
+    if (P.fuse[ci] != NONE) { // fused: branch on the comparison itself
+      const Instr &D = fn.code[P.fuse[ci]];
+      // unsigned-compare pretty-printer: (v ^ INT64_MIN) < (K ^ MIN)
+      // as SIGNED compare on the xor'd values is exactly the UNSIGNED
+      // compare v < K — emit it in that readable form
+      auto flip = [](B o) -> B {
+        switch (o) {
+        case B::Lt:
+          return B::Gt;
+        case B::Le:
+          return B::Ge;
+        case B::Gt:
+          return B::Lt;
+        case B::Ge:
+          return B::Le;
+        default:
+          return o;
+        }
+      };
+      uint32_t xv = NONE, yv = NONE;
+      {
+        auto base_of = [&](uint32_t o) -> uint32_t {
+          if (o == NONE || o >= nv || cdefi[o] == NONE)
+            return NONE;
+          const Instr &X = fn.code[cdefi[o]];
+          if (X.k != K::Bin || X.b != B::Xor)
+            return NONE;
+          if (X.a == NONE || X.a >= nv || X.b2 == NONE || X.b2 >= nv)
+            return NONE;
+          if (P.kc[X.b2] && P.kv[X.b2] == INT64_MIN)
+            return X.a;
+          if (P.kc[X.a] && P.kv[X.a] == INT64_MIN)
+            return X.b2;
+          return NONE;
+        };
+        xv = base_of(D.a);
+        yv = base_of(D.b2);
+      }
+      bool left = xv != NONE && yv == NONE && D.b2 < nv && P.kc[D.b2];
+      bool right = yv != NONE && xv == NONE && D.a < nv && P.kc[D.a];
+      if (left || right) {
+        uint32_t v = left ? xv : yv;
+        val_t bound = (val_t)((uint64_t)(left ? P.kv[D.b2] : P.kv[D.a]) ^
+                              (uint64_t)INT64_MIN);
+        B op = left ? D.b : flip(D.b); // normalize: v on the left
+        char btxt[40];
+        if (bound >= 0 && bound <= 3037000499ll)
+          std::snprintf(btxt, sizeof btxt, "(uint64_t)%lld",
+                        (long long)bound);
+        else
+          std::snprintf(btxt, sizeof btxt, "UINT64_C(0x%016llx)",
+                        (unsigned long long)(uint64_t)bound);
+        out.pos = "((uint64_t)" + V(v) + " " + cmp_txt(op) + " " + btxt + ")";
+        out.neg = "((uint64_t)" + V(v) + " " + neg_txt(op) + " " + btxt + ")";
+      } else {
+        out.pos = "(" + V(D.a) + " " + cmp_txt(D.b) + " " + V(D.b2) + ")";
+        out.neg = "(" + V(D.a) + " " + neg_txt(D.b) + " " + V(D.b2) + ")";
+      }
+      return out;
+    }
+    out.pos = "(" + V(I.a) + " != 0)";
+    out.neg = "(!(" + V(I.a) + " != 0))";
+    return out;
+  }
+
+  // ---------------- per-instruction text -----------------------------------
+  // Every kind except Br/Cbr (the terminators are the two bodies' own:
+  // the flat path's goto/jump lines and the structured path's routing).
+  // Byte-for-byte the pre-structuring emitter.
+  void emit_instr(uint32_t i) {
+    const Instr &I = fn.code[i];
+    if (I.k == K::Phi)
+      return; // destroyed input has none
+    maybe_comment(i);
+    last_instr = i;
+    switch (I.k) {
+    case K::Const: {
+      if (!P.dead[i]) { // multi-def slot: a real write of THIS constant
+        val_t c = I.c;
+        if (c >= -2147483647 && c <= 2147483647)
+          std::snprintf(buf, sizeof buf, "  %s = %lld;\n", D(I.dst).c_str(),
+                        (long long)c);
+        else
+          std::snprintf(buf, sizeof buf, "  %s = UINT64_C(0x%016llx);\n",
+                        D(I.dst).c_str(), (unsigned long long)(uint64_t)c);
+        put(buf);
+      }
+      break; // dead ones are inlined at their uses
+    }
+    case K::Copy:
+      if (D(I.dst) == V(I.a))
+        break; // same slot after coalescing: a no-op self-assignment
+      std::snprintf(buf, sizeof buf, "  %s = %s;\n", D(I.dst).c_str(),
+                    V(I.a).c_str());
+      put(buf);
+      break;
+    case K::Bin: {
+      if (I.b == B::Add || I.b == B::Sub || I.b == B::Mul) {
+        const char *op = I.b == B::Add ? "+" : (I.b == B::Sub ? "-" : "*");
+        std::snprintf(buf, sizeof buf,
+                      "  %s = (int64_t)((uint64_t)%s %s (uint64_t)%s);\n",
+                      D(I.dst).c_str(), V(I.a).c_str(), op, V(I.b2).c_str());
+        put(buf);
+      } else if (I.b == B::Div || I.b == B::Mod) {
+        const char *op = I.b == B::Div ? "/" : "%";
+        bool bc = I.b2 < nv && P.kc[I.b2];
+        val_t bv = bc ? P.kv[I.b2] : 0;
+        bool ac = I.a < nv && P.kc[I.a];
+        val_t av = ac ? P.kv[I.a] : 0;
+        bool always = bc && (bv == 0 || (bv == -1 && ac && av == INT64_MIN));
+        // a trap must abort the WHOLE program. `return 1` only does that
+        // from main; inside a callee it would hand control back to the
+        // caller, which would keep running past the trap (the arena and
+        // stack-array guards below already use exit(1) -- these three
+        // div/mod sites must too)
+        const std::string trap_stmt = is_main ? "return 1" : "exit(1)";
+        if (always) {
+          put("  printf(\"TRAP\\n\"); " + trap_stmt + ";\n");
+          break;
+        }
+        if (I.nt) {
+          // PROVEN trap-free (range/alias analysis): no guard at all --
+          // this is the `h != 0` loop-divisor case, where the guard is
+          // dead weight the analysis has already discharged
+        } else if (bc && bv == -1)
+          put("  if (" + V(I.a) + " == INT64_MIN) { printf(\"TRAP\\n\"); " +
+              trap_stmt + "; }\n");
+        else if (!bc)
+          put("  if (" + V(I.b2) + " == 0 || (" + V(I.a) +
+              " == INT64_MIN && " + V(I.b2) +
+              " == -1)) { printf(\"TRAP\\n\"); " + trap_stmt + "; }\n");
+        std::snprintf(buf, sizeof buf, "  %s = %s %s %s;\n", D(I.dst).c_str(),
+                      V(I.a).c_str(), op, V(I.b2).c_str());
+        put(buf);
+      } else if (I.b == B::And || I.b == B::Or || I.b == B::Xor) {
+        const char *op = I.b == B::And ? "&" : (I.b == B::Or ? "|" : "^");
+        std::snprintf(buf, sizeof buf,
+                      "  %s = (int64_t)((uint64_t)%s %s (uint64_t)%s);\n",
+                      D(I.dst).c_str(), V(I.a).c_str(), op, V(I.b2).c_str());
+        put(buf);
+      } else if (I.b == B::MulHi) {
+        std::snprintf(buf, sizeof buf,
+                      "  %s = (int64_t)(((unsigned __int128)(uint64_t)%s * "
+                      "(uint64_t)%s) >> 64);\n",
+                      D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
+        put(buf);
+      } else if (I.b == B::Shl || I.b == B::LShr || I.b == B::AShr) {
+        // amounts masked to 6 bits, matching the interpreters/VM exactly
+        if (I.b == B::Shl)
+          std::snprintf(
+              buf, sizeof buf,
+              "  %s = (int64_t)((uint64_t)%s << ((uint64_t)%s & 63));\n",
+              D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
+        else if (I.b == B::LShr)
+          std::snprintf(
+              buf, sizeof buf,
+              "  %s = (int64_t)((uint64_t)%s >> ((uint64_t)%s & 63));\n",
+              D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
+        else
+          std::snprintf(buf, sizeof buf,
+                        "  %s = %s >> (int64_t)((uint64_t)%s & 63);\n",
+                        D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
+        put(buf);
+      } else {
+        std::snprintf(buf, sizeof buf, "  %s = (%s %s %s);\n",
+                      D(I.dst).c_str(), V(I.a).c_str(), cmp_txt(I.b),
+                      V(I.b2).c_str());
+        put(buf);
+      }
+      break;
+    }
+    case K::Print:
+      std::snprintf(buf, sizeof buf,
+                    "  printf(\"%%lld\\n\", (long long)%s);\n",
+                    V(I.a).c_str());
+      put(buf);
+      break;
+    case K::Bkpt: // observation point: no code (the line:col comment
+      put("  /* breakpoint */\n"); // above already locates it); observed
+      break;                       // values are debug-only, not printed
+    case K::Exit:
+      saw_exit = true;
+      put("  return 0;\n");
+      break;
+    case K::Alloc:
+      if (I.dst < nv &&
+          arr_of[I.dst] >= 0) { // local: zero-fill a stack array
+        std::snprintf(buf, sizeof buf, "  memset(%s, 0, sizeof %s);\n",
+                      arr_name(arr_of[I.dst]).c_str(),
+                      arr_name(arr_of[I.dst]).c_str());
+        put(buf);
+      } else {
+        std::snprintf(buf, sizeof buf, "  %s = mjz_alloc(%s);\n",
+                      D(I.dst).c_str(), V(I.a).c_str());
+        put(buf);
+      }
+      break;
+    case K::Load:
+      if (I.a < nv &&
+          arr_of[I.a] >= 0) { // local array: direct + bounds check
+        emit_arr_bounds(I);
+        std::snprintf(buf, sizeof buf, "  %s = %s[%s];\n", D(I.dst).c_str(),
+                      arr_name(arr_of[I.a]).c_str(), V(I.b2).c_str());
+        put(buf);
+      } else if (I.nt) { // arena, PROVEN in bounds: direct access
+        std::snprintf(buf, sizeof buf, "  %s = mjz_arena[%s + %s];\n",
+                      D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
+        put(buf);
+      } else {
+        std::snprintf(buf, sizeof buf, "  %s = mjz_load(%s, %s);\n",
+                      D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
+        put(buf);
+      }
+      break;
+    case K::Store:
+      if (I.a < nv &&
+          arr_of[I.a] >= 0) { // local array: direct + bounds check
+        emit_arr_bounds(I);
+        std::snprintf(buf, sizeof buf, "  %s[%s] = %s;\n",
+                      arr_name(arr_of[I.a]).c_str(), V(I.b2).c_str(),
+                      V(I.c2).c_str());
+        put(buf);
+      } else if (I.nt) { // arena, PROVEN in bounds: direct access
+        std::snprintf(buf, sizeof buf, "  mjz_arena[%s + %s] = %s;\n",
+                      V(I.a).c_str(), V(I.b2).c_str(), V(I.c2).c_str());
+        put(buf);
+      } else {
+        std::snprintf(buf, sizeof buf, "  mjz_store(%s, %s, %s);\n",
+                      V(I.a).c_str(), V(I.b2).c_str(), V(I.c2).c_str());
+        put(buf);
+      }
+      break;
+    case K::Len:
+      if (I.a < nv && arr_of[I.a] >= 0) { // local: length is a constant
+        std::snprintf(buf, sizeof buf, "  %s = %lld;\n", D(I.dst).c_str(),
+                      (long long)fn.stk_arrays[arr_of[I.a]].len);
+        put(buf);
+      } else {
+        std::snprintf(buf, sizeof buf, "  %s = mjz_len(%s);\n",
+                      D(I.dst).c_str(), V(I.a).c_str());
+        put(buf);
+      }
+      break;
+    case K::Input:
+      std::snprintf(buf, sizeof buf, "  %s = mjz_input();\n",
+                    D(I.dst).c_str());
+      put(buf);
+      break;
+    case K::Depth: // frames incl. main: mjz_depth counts CALLEES (main=0),
+      // so +1; in main it is provably 1 (nothing below the entry frame)
+      if (is_main) {
+        std::snprintf(buf, sizeof buf, "  %s = 1;\n", D(I.dst).c_str());
+      } else {
+        std::snprintf(buf, sizeof buf, "  %s = mjz_depth + 1;\n",
+                      D(I.dst).c_str());
+      }
+      put(buf);
+      break;
+    case K::Call: {
+      std::string as{};
+      for (size_t k = 0; k < I.args.size(); ++k)
+        as += k ? ", " + V(I.args[k]) : V(I.args[k]);
+      std::snprintf(buf, sizeof buf, "  %s = mjz_f%u(%s);\n",
+                    D(I.dst).c_str(), (unsigned)I.c, as.c_str());
+      put(buf);
+      break;
+    }
+    case K::Ret:
+      if (multi_fn)
+        put("  MJZ_RET(" + V(I.a) + ");\n");
+      else // main has no Ret; this is defensive
+        put("  return " + V(I.a) + ";\n");
+      break;
+    case K::Br:
+    case K::Cbr:
+      break; // the terminator policies own these
+    }
+  }
+
+  // =====================================================================
+  // THE FLAT BODY — the pre-structuring emitter, verbatim (the fallback)
+  // =====================================================================
+  void run_flat() {
+    const std::vector<char> refd = mark_referenced_blocks(fn, P);
+    for (uint32_t b : P.order) {
+      if (refd[b]) {
+        std::snprintf(buf, sizeof buf, "L%u:;\n", (unsigned)b);
+        s += buf;
+      }
+      for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
+        const Instr &I = fn.code[i];
+        if (P.dead[i] || elide[i])
+          continue;
+        if (I.k == K::Br) {
+          maybe_comment(i);
+          if (I.t != P.next[b]) { // else: fall through
+            std::snprintf(buf, sizeof buf, "  goto L%u;\n", (unsigned)I.t);
+            s += buf;
+          }
+          continue;
+        }
+        if (I.k == K::Cbr) {
+          maybe_comment(i);
+          if (I.a < nv && P.kc[I.a]) { // constant condition
+            uint32_t tgt = (P.kv[I.a] != 0) ? I.t : I.f;
+            if (tgt != P.next[b]) {
+              std::snprintf(buf, sizeof buf, "  goto L%u;\n", (unsigned)tgt);
+              s += buf;
+            }
+            continue;
+          }
+          PosNeg pn = branch_texts(i);
+          if (I.f == P.next[b]) { // false arm falls through
+            std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n",
+                          pn.pos.c_str(), (unsigned)I.t);
+            s += buf;
+          } else if (I.t == P.next[b]) { // true arm falls through: negated
+            std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n",
+                          pn.neg.c_str(), (unsigned)I.f);
+            s += buf;
+          } else {
+            std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n",
+                          pn.pos.c_str(), (unsigned)I.t);
+            s += buf;
+            std::snprintf(buf, sizeof buf, "  goto L%u;\n", (unsigned)I.f);
+            s += buf;
+          }
+          continue;
+        }
+        emit_instr(i);
+      }
+    }
+  }
+
+  // =====================================================================
+  // THE STRUCTURED WALK
+  // =====================================================================
+  // THE WALK DISCIPLINE. Constructs (if/else, while, do-while, for(;;))
+  // emit synchronously: by the time one returns, its whole member set is
+  // placed, so the enclosing walk only ever meets placed blocks. Every
+  // construct's set is bounded by the current walk's mask (an arm or a
+  // loop region inside it) -- nothing outside the walk is ever touched.
+  // Every walk scans P.order
+  // in layout order and emits its still-undone members; a block's
+  // textual fallthrough is the walk's next pending member (or the walk's
+  // `cont` when it runs out). Any construct that cannot prove its shape
+  // exactly leaves the block to the plain path (label + instrs + a
+  // routed terminator); any routing the text cannot express (a jump
+  // whose target never receives a label) fails the whole pass and the
+  // flat body re-runs.
+  StructPlan SP{};
+  std::vector<char> done_{}, need_lb{}, have_lb{};
+  struct LoopCtx {
+    uint32_t header{}; // continue target (the loop's restart)
+    uint32_t after{};  // break target (the block after the construct)
+  };
+  std::vector<LoopCtx> ctxs{};
+
+  uint32_t term_of(uint32_t b) const { return fn.blocks[b].end - 1; }
+  const Instr &term(uint32_t b) const { return fn.code[term_of(b)]; }
+
+  // the block the text falls to after position `from` in walk `S`
+  uint32_t fall_of(const std::vector<char> &S, uint32_t from, uint32_t cont) {
+    for (uint32_t q = from + 1; q < P.order.size(); ++q) {
+      const uint32_t x = P.order[q];
+      if (x < S.size() && S[x] && !done_[x])
+        return x;
+    }
+    return cont;
+  }
+  // same, skipping a construct's own claimed set (the text AFTER it)
+  uint32_t after_of(const std::vector<char> &S, uint32_t from,
+                    const std::vector<char> &own, uint32_t cont) {
+    for (uint32_t q = from + 1; q < P.order.size(); ++q) {
+      const uint32_t x = P.order[q];
+      if (x < S.size() && S[x] && !done_[x] && !own[x])
+        return x;
+    }
+    return cont;
+  }
+
+  void emit_label(uint32_t b) {
+    if (!need_lb[b] || have_lb[b])
+      return;
+    std::snprintf(buf, sizeof buf, "L%u:;\n", (unsigned)b);
+    s += buf;
+    have_lb[b] = 1;
+  }
+
+  // the jump-statement text for a branch arm ("" = T == fall: no text).
+  // break/continue bind the INNERMOST loop only; everything else is a
+  // labeled goto (the label prints wherever the target emits).
+  bool arm_stmt(uint32_t T, uint32_t fall, std::string &out) {
+    if (T == fall) {
+      out.clear();
+      return true;
+    }
+    if (!ctxs.empty() && T == ctxs.back().header) {
+      out = "continue;";
+      return true;
+    }
+    if (!ctxs.empty() && T == ctxs.back().after) {
+      out = "break;";
+      return true;
+    }
+    if (T == NONE || T >= fn.nblocks())
+      return false;
+    if (done_[T] && !have_lb[T])
+      return false; // backward jump, target already past: unlabelable
+    need_lb[T] = 1;
+    std::snprintf(buf, sizeof buf, "goto L%u;", (unsigned)T);
+    out = buf;
+    return true;
+  }
+
+  // one routed jump (a Br, a static Cbr target, a construct exit)
+  bool route1(uint32_t T, uint32_t fall) {
+    if (T == fall)
+      return true;
+    std::string txt{};
+    if (!arm_stmt(T, fall, txt))
+      return false;
+    if (txt.empty())
+      return true;
+    put("  " + txt + "\n");
+    return true;
+  }
+
+  // "emits no text": Phi/dead/elided instrs, and Copies whose dst shares
+  // the source's slot (the coalesced self-assignment the Copy arm skips)
+  bool emits_nothing(uint32_t i) {
+    const Instr &X = fn.code[i];
+    return X.k == K::Phi || P.dead[i] || elide[i] ||
+           (X.k == K::Copy && D(X.dst) == V(X.a));
+  }
+
+  // emit a block's non-terminator instrs ([begin, stop))
+  void emit_body(uint32_t b, uint32_t stop) {
+    for (uint32_t i = fn.blocks[b].begin; i < stop; ++i) {
+      if (P.dead[i] || elide[i] || fn.code[i].k == K::Phi)
+        continue;
+      emit_instr(i);
+    }
+  }
+
+  // a plain block: label, instrs, and its terminator routed as jumps.
+  bool emit_plain(uint32_t b, const std::vector<char> &S, uint32_t cont,
+                  bool no_term) {
+    emit_label(b);
+    done_[b] = 1; // the fall computation below must skip b itself
+    if (fn.blocks[b].begin >= fn.blocks[b].end)
+      return true; // defensive: an empty block has no text
+    const uint32_t ti = term_of(b);
+    const Instr &T = fn.code[ti];
+    const bool has_term = !no_term && (T.k == K::Br || T.k == K::Cbr ||
+                                       T.k == K::Ret || T.k == K::Exit);
+    emit_body(b, has_term || no_term ? ti : ti + 1);
+    if (!has_term)
+      return true; // the term printed above, or a defensive fallthrough
+    if (T.k == K::Ret || T.k == K::Exit) {
+      emit_instr(ti);
+      return true;
+    }
+    if (T.k == K::Br) {
+      maybe_comment(ti);
+      return route1(T.t, fall_of(S, SP.pos[b], cont));
+    }
+    if (T.a < nv && P.kc[T.a]) { // constant condition: a static Br
+      maybe_comment(ti);
+      return route1(P.kv[T.a] != 0 ? T.t : T.f,
+                    fall_of(S, SP.pos[b], cont));
+    }
+    const uint32_t fall = fall_of(S, SP.pos[b], cont);
+    const PosNeg pn = branch_texts(ti);
+    maybe_comment(ti);
+    if (T.f == fall) // false arm falls through
+      return emit_if_line(pn.pos, T.t, fall);
+    if (T.t == fall) // true arm falls through: negated
+      return emit_if_line(pn.neg, T.f, fall);
+    std::string a1{}, a2{};
+    if (!arm_stmt(T.t, fall, a1))
+      return false;
+    if (!arm_stmt(T.f, fall, a2))
+      return false;
+    put("  if " + pn.pos + " " + a1 + "\n");
+    put("  else " + a2 + "\n");
+    return true;
+  }
+
+  // `if (COND) <routed arm>;` (the non-fallthrough arm only)
+  bool emit_if_line(const std::string &cond, uint32_t arm, uint32_t fall) {
+    std::string a{};
+    if (!arm_stmt(arm, fall, a))
+      return false;
+    if (a.empty())
+      return true;
+    put("  if " + cond + " " + a + "\n");
+    return true;
+  }
+
+  // the text that follows a construct owning `own` (the fall for the
+  // IMPLICIT arm -- the empty else of a then-only if, the deleted branch
+  // of a dead diamond -- must land exactly there, so it is verified,
+  // never assumed)
+  uint32_t after_of_own(const std::vector<char> &S, uint32_t b,
+                        const std::vector<char> &own, uint32_t cont) {
+    return after_of(S, SP.pos[b], own, cont);
+  }
+
+  // forward reachability that never enters `j` (an if-arm region: the
+  // join bounds it) nor any ENCLOSING loop header (the wrap-around
+  // barrier: a jump back to the loop's restart is the loop's own edge,
+  // not part of this arm)
+  void reach_avoid(std::vector<char> &mask, uint32_t start, uint32_t j,
+                  const std::vector<char> &bar) {
+    if (start == j || start == NONE || start >= fn.nblocks() || bar[start])
+      return;
+    std::vector<uint32_t> stack{start};
+    mask[start] = 1;
+    while (!stack.empty()) {
+      const uint32_t x = stack.back();
+      stack.pop_back();
+      for (uint32_t y : {fn.succ0(x), fn.succ1(x)}) {
+        if (y == NONE || y >= fn.nblocks() || y == j || mask[y] || bar[y])
+          continue;
+        mask[y] = 1;
+        stack.push_back(y);
+      }
+    }
+  }
+
+  // THE WALK: emit the still-undone members of S in layout order.
+  // `cont` = where the text continues when S runs out; `skip` = a block
+  // whose terminator a construct already consumed (emitted term-less);
+  // `ban` = a loop header whose construct is already in flight (the
+  // do-while/for walks keep the header in their set -- without the ban
+  // they would re-enter try_loop on it forever).
+  // A construct's verdict: 0 = no match (fall to plain), 1 = emitted,
+  // 2 = FATAL -- it already wrote half its text, so the caller may NOT
+  // fall back to plain emission on top of it; the failure propagates
+  // all the way out and the whole structured pass re-runs flat.
+  bool walk(const std::vector<char> &S, uint32_t cont, uint32_t skip,
+            uint32_t ban = NONE) {
+    for (uint32_t p = 0; p < P.order.size(); ++p) {
+      const uint32_t b = P.order[p];
+      if (!S[b] || done_[b])
+        continue;
+      if (fn.blocks[b].begin >= fn.blocks[b].end) {
+        done_[b] = 1; // no text, no terminator: placed by fiat
+        continue;
+      }
+      if (b == skip) { // a construct consumed this block's terminator
+        if (!emit_plain(b, S, cont, true))
+          return false;
+        continue;
+      }
+      if (SP.is_header(b) && b != ban) {
+        const int r = try_loop(b, S, cont);
+        if (r == 2)
+          return false; // fatal: the construct half-emitted
+        if (r == 1)
+          continue;
+      }
+      const Instr &T = term(b);
+      if (T.k == K::Cbr && !(T.a < nv && P.kc[T.a])) {
+        const int r = try_if(b, S, cont);
+        if (r == 2)
+          return false; // fatal: the construct half-emitted
+        if (r == 1)
+          continue;
+      }
+      if (!emit_plain(b, S, cont, false))
+        return false;
+    }
+    return true;
+  }
+
+  // ---- the if/else construct ----------------------------------------------
+  // The guard's Cbr arms form two regions bounded by the immediate
+  // post-dominator (the join): everything reachable from the arm
+  // without entering the join. Both regions must sit inside the current
+  // walk, be disjoint, and not wrap around to the guard itself; then
+  // the construct is exact — the arms fall out to the join (or jump).
+  int try_if(uint32_t b, const std::vector<char> &S, uint32_t cont) {
+    const uint32_t ti = term_of(b);
+    const Instr &C = fn.code[ti];
+    if (C.t == C.f || C.t == NONE || C.f == NONE)
+      return 0; // both arms one target: a Br, not an if
+    const uint32_t j = b < SP.pdom.size() ? SP.pdom[b] : NONE;
+    if (j == NONE || j == b)
+      return 0; // the arms never re-join (or self-join)
+    const uint32_t nb = fn.nblocks();
+    std::vector<char> bar(nb, 0);
+    bar[j] = 1;
+    for (const LoopCtx &c : ctxs) // the wrap-around barriers
+      bar[c.header] = 1;
+    std::vector<char> ts(nb, 0), es(nb, 0);
+    reach_avoid(ts, C.t, j, bar);
+    reach_avoid(es, C.f, j, bar);
+    bool any_t = false, any_e = false;
+    for (uint32_t x = 0; x < nb; ++x) {
+      if (ts[x] && (!S[x] || done_[x]))
+        return 0; // the arm leaves this walk (or is already placed)
+      if (es[x] && (!S[x] || done_[x]))
+        return 0;
+      if (ts[x] && es[x])
+        return 0; // the arms re-converge before the join
+      if (ts[x])
+        any_t = true;
+      if (es[x])
+        any_e = true;
+    }
+    if (ts[b] || es[b])
+      return 0; // a wrap-around made the guard its own successor
+    if (!any_t && !any_e)
+      return 0; // both arms jump straight to the join
+    // the dead diamond: both arms are ONE all-dead block whose Br goes
+    // straight to the join (the unrolled-test shape: an ifconv'd branch
+    // whose two arms re-join immediately). Nothing on either path emits
+    // anything and the guard's reads are pure, so the branch is not
+    // code: emit the leading instrs and place the arms by fiat.
+    {
+      auto trivial = [&](const std::vector<char> &m) -> bool {
+        uint32_t cnt = 0, x = NONE;
+        for (uint32_t q = 0; q < nb; ++q)
+          if (m[q]) {
+            ++cnt;
+            x = q;
+          }
+        if (cnt != 1 || x == NONE)
+          return false;
+        if (fn.blocks[x].begin >= fn.blocks[x].end)
+          return false; // no terminator: not the shape
+        for (uint32_t i = fn.blocks[x].begin; i < fn.blocks[x].end; ++i)
+          if (!emits_nothing(i))
+            return false;
+        const Instr &X = fn.code[fn.blocks[x].end - 1];
+        return X.k == K::Br && X.t == j;
+      };
+      if (trivial(ts) && trivial(es)) {
+        std::vector<char> own(nb, 0);
+        own[b] = 1;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (ts[x] || es[x])
+            own[x] = 1;
+        if (after_of_own(S, b, own, cont) != j)
+          return 0; // the fall-through lands elsewhere: keep the branch
+        done_[b] = 1;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (ts[x] || es[x])
+            done_[x] = 1;
+        emit_body(b, ti);
+        maybe_comment(ti);
+        return 1;
+      }
+    }
+    // the terminal-arm if: one arm never comes back (every path inside
+    // it returns or stays -- the tce-dispatch guards: `if (sel) goto
+    // next; MJZ_RET(k);`) and the OTHER arm is the walk's next member.
+    // Then the join does not exist and none is needed: `if (COND) {
+    // ...returning arm... }` and the text falls straight into the other
+    // arm, exactly the CFG's other edge.
+    {
+      auto terminal = [&](const std::vector<char> &m) -> bool {
+        if (m[b])
+          return false;
+        bool any = false;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (m[x]) {
+            any = true;
+            if (!S[x] || done_[x])
+              return false; // the arm leaves this walk
+            for (uint32_t y : {fn.succ0(x), fn.succ1(x)})
+              if (y != NONE && y < nb && !m[y])
+                return false; // an edge leaves the arm
+          }
+        return any; // an empty arm is NOT terminal (it is nothing)
+      };
+      // the terminal arms are join-bounded too when a join exists: the
+      // arm's reach stops at j exactly like the diamond arms (an arm
+      // that starts AT the join is empty -- not terminal)
+      std::vector<char> ts0(nb, 0), es0(nb, 0);
+      reach_avoid(ts0, C.t, j, bar);
+      reach_avoid(es0, C.f, j, bar);
+      auto cont_after = [&](const std::vector<char> &m) -> uint32_t {
+        std::vector<char> own(nb, 0);
+        own[b] = 1;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (m[x])
+            own[x] = 1;
+        return after_of(S, SP.pos[b], own, cont);
+      };
+      if (terminal(ts0) && cont_after(ts0) == C.f) {
+        const PosNeg pn = branch_texts(ti);
+        done_[b] = 1;
+        emit_body(b, ti);
+        maybe_comment(ti);
+        put("  if " + pn.pos + " {\n");
+        ++ind;
+        if (!walk(ts0, cont, NONE))
+          return 2;
+        --ind;
+        put("  }\n");
+        return 1;
+      }
+      if (terminal(es0) && cont_after(es0) == C.t) {
+        const PosNeg pn = branch_texts(ti);
+        done_[b] = 1;
+        emit_body(b, ti);
+        maybe_comment(ti);
+        put("  if " + pn.neg + " {\n");
+        ++ind;
+        if (!walk(es0, cont, NONE))
+          return 2;
+        --ind;
+        put("  }\n");
+        return 1;
+      }
+    }
+    // the construct's set (claimed implicitly: it emits synchronously)
+    std::vector<char> own(nb, 0);
+    own[b] = 1;
+    for (uint32_t x = 0; x < nb; ++x)
+      if (ts[x] || es[x])
+        own[x] = 1;
+    const uint32_t after = after_of(S, SP.pos[b], own, cont);
+    // the IMPLICIT-arm continuation gates run BEFORE a single line is
+    // written: a then-only if falls to the join when its condition is
+    // false, and that fall is only valid if the join is exactly the
+    // construct's next text (a bail here must leave nothing behind)
+    auto arm_own = [&](const std::vector<char> &m) {
+      std::vector<char> own2(nb, 0);
+      own2[b] = 1;
+      for (uint32_t x = 0; x < nb; ++x)
+        if (m[x])
+          own2[x] = 1;
+      return own2;
+    };
+    if (any_t && !any_e && after_of_own(S, b, arm_own(ts), cont) != j)
+      return 0;
+    if (!any_t && any_e && after_of_own(S, b, arm_own(es), cont) != j)
+      return 0;
+    const PosNeg pn = branch_texts(ti);
+    emit_label(b);
+    done_[b] = 1;
+    emit_body(b, ti);
+    maybe_comment(ti);
+    if (any_t && any_e) {
+      put("  if " + pn.pos + " {\n");
+      ++ind;
+      if (!walk(ts, after, NONE))
+        return 2;
+      --ind;
+      put("  } else {\n");
+      ++ind;
+      if (!walk(es, after, NONE))
+        return 2;
+      --ind;
+      put("  }\n");
+    } else if (any_t) {
+      put("  if " + pn.pos + " {\n");
+      ++ind;
+      if (!walk(ts, after, NONE))
+        return 2;
+      --ind;
+      put("  }\n");
+    } else {
+      put("  if " + pn.neg + " {\n");
+      ++ind;
+      if (!walk(es, after, NONE))
+        return 2;
+      --ind;
+      put("  }\n");
+    }
+    return 1;
+  }
+
+  // ---- the loop constructs --------------------------------------------------
+  // THE LADDER (first match wins; each form is exact-text for its shape):
+  //   L3 `do {...} while (c);`   the rotated loop: the test closes the
+  //       HEADER (its Cbr's stay arm is the dead latch, the leave arm
+  //       exits), the latch contributes no code. Iteration = the
+  //       header's leading instrs then the test — exactly the CFG.
+  //   L2 `do {...} while (c);`   the bottom-tested loop: the single back
+  //       edge closes the LATCH (its Cbr's repeat arm), the latch is
+  //       the last member in layout order. Iteration = members then the
+  //       test.
+  //   L1 `while (c) {...}`       the clean top-test: the header holds
+  //       nothing but the (fused-away) test, so testing first is the
+  //       same program — the CFG re-runs the header per back edge, the
+  //       while re-tests per iteration, and with no leading instrs the
+  //       two coincide. Back edges map to continue (the re-test).
+  //   L4 `for (;;) {h...; if(!c) break/goto; ...}`  the guarded loop
+  //       with a LIVE header: its instrs must run before the test, so
+  //       the guard becomes the body's first statement.
+  //   L6 `for (;;) {...}`       the unguarded loop: an unconditional
+  //       back edge (or internal-only header branch), the last one
+  //       consumed as the loop-back, the rest continue.
+  // Anything else leaves the header to the plain path (labels + gotos).
+  int try_loop(uint32_t h, const std::vector<char> &S, uint32_t cont) {
+    const uint32_t nb = fn.nblocks();
+    std::vector<char> L(nb, 0);
+    for (ulen x : SP.loops.range()[h])
+      L[(uint32_t)x] = 1;
+    // G0: the loop must fit inside this walk, be unplaced, open at its
+    // first layout position, and not already be a goto target
+    if (need_lb[h])
+      return 0;
+    uint32_t maxp = 0;
+    for (uint32_t x = 0; x < nb; ++x) {
+      if (!L[x])
+        continue;
+      if (!S[x] || (x != h && done_[x]))
+        return 0;
+      if (SP.pos[x] == NONE || SP.pos[x] < SP.pos[h])
+        return 0;
+      maxp = std::max(maxp, SP.pos[x]);
+    }
+    const uint32_t ti = term_of(h);
+    const Instr &TH = fn.code[ti];
+    if (TH.k == K::Cbr && (TH.t == NONE || TH.f == NONE))
+      return 0;
+    // the back edges: L-members with an edge into the header
+    uint32_t u = NONE, nback = 0;
+    for (uint32_t x = 0; x < nb; ++x) {
+      if (!L[x] || x == h || fn.blocks[x].begin >= fn.blocks[x].end)
+        continue;
+      const Instr &X = term(x);
+      if ((X.k == K::Br && X.t == h) ||
+          (X.k == K::Cbr && (X.t == h || X.f == h))) {
+        ++nback;
+        u = x;
+      }
+    }
+    auto leading_dead = [&](uint32_t x) {
+      for (uint32_t i = fn.blocks[x].begin; i + 1 < fn.blocks[x].end; ++i)
+        if (!emits_nothing(i))
+          return false;
+      return true;
+    };
+    auto body_mask = [&](std::vector<char> &m) {
+      m.assign(nb, 0);
+      for (uint32_t x = 0; x < nb; ++x)
+        m[x] = (char)(L[x] && x != h);
+    };
+    // ---- L3: rotated (dead latch, test at the header's end) ----------
+    if (nback == 1 && TH.k == K::Cbr && leading_dead(u) &&
+        (TH.t == u || TH.f == u)) {
+      const uint32_t e = TH.t == u ? TH.f : TH.t;
+      if (e != h && e != NONE && !L[e]) {
+        const uint32_t after = after_of(S, SP.pos[h], L, cont);
+        const PosNeg pn = branch_texts(ti);
+        ctxs.push_back({h, after});
+        maybe_comment(ti);
+        put("  do {\n");
+        ++ind;
+        std::vector<char> body(nb, 0);
+        for (uint32_t x = 0; x < nb; ++x)
+          body[x] = (char)(L[x] && x != u); // keep h, drop the dead latch
+        done_[u] = 1;
+        if (!walk(body, h, h))
+          return 2;
+        --ind;
+        put("  } while " + std::string(TH.t == u ? pn.pos : pn.neg) + ";\n");
+        ctxs.pop_back();
+        return route1(e, after) ? 1 : 2;
+      }
+    }
+    // ---- L2: bottom-tested (the back edge closes the latch) ----------
+    if (nback == 1 && u != NONE && term(u).k == K::Cbr) {
+      const Instr &TU = term(u);
+      if ((TU.t == h || TU.f == h) && SP.pos[u] == maxp) {
+        const uint32_t e = TU.t == h ? TU.f : TU.t;
+        if (e != h && e != NONE && !L[e]) {
+            const uint32_t after = after_of(S, SP.pos[h], L, cont);
+          const PosNeg pn = branch_texts(term_of(u));
+          ctxs.push_back({h, after});
+          maybe_comment(ti);
+          put("  do {\n");
+          ++ind;
+          if (!walk(L, h, u, h))
+            return 2;
+          --ind;
+          put("  } while " + std::string(TU.t == h ? pn.pos : pn.neg) + ";\n");
+          ctxs.pop_back();
+          return route1(e, after) ? 1 : 2;
+        }
+      }
+    }
+    // ---- L1 / L4: the guarded header (one arm stays, one leaves) -----
+    if (TH.k == K::Cbr && TH.t != NONE && TH.f != NONE &&
+        !L[TH.t] != !L[TH.f]) {
+      const uint32_t stay = L[TH.t] ? TH.t : TH.f; // the in-loop arm
+      const uint32_t e = L[TH.t] ? TH.f : TH.t;   // the leave arm
+      uint32_t bm = NONE; // the body's first layout member
+      for (uint32_t x = 0; x < nb; ++x)
+        if (L[x] && x != h && (bm == NONE || SP.pos[x] < SP.pos[bm]))
+          bm = x;
+      if (stay != h && bm == stay) {
+        const uint32_t after = after_of(S, SP.pos[h], L, cont);
+        const PosNeg pn = branch_texts(ti);
+        std::vector<char> body{};
+        body_mask(body);
+        if (leading_dead(h)) {
+          // L1 while: nothing precedes the test, so the while IS the
+          // header's Cbr — the CFG's per-back-edge re-entry and the
+          // while's re-test are the same evaluation
+          ctxs.push_back({h, after});
+          maybe_comment(ti);
+          put("  while " + std::string(TH.t == stay ? pn.pos : pn.neg) +
+              " {\n");
+          done_[h] = 1; // the header IS the while line: placed by fiat
+          ++ind;
+          if (!walk(body, h, NONE))
+            return 2;
+          --ind;
+          put("  }\n");
+          ctxs.pop_back();
+          return route1(e, after) ? 1 : 2;
+        }
+        // L4 for(;;) + guard-break: the header's live instrs run first,
+        // the guard becomes the body's opening statement
+        ctxs.push_back({h, after});
+        maybe_comment(ti);
+        put("  for (;;) {\n");
+        ++ind;
+        emit_body(h, ti);
+        done_[h] = 1;
+        std::string a{};
+        if (!arm_stmt(e, NONE, a) || a.empty())
+          return 2;
+        put("  if " + std::string(TH.t == stay ? pn.neg : pn.pos) + " " + a +
+            "\n");
+        if (!walk(body, h, NONE))
+          return 2;
+        --ind;
+        put("  }\n");
+        ctxs.pop_back();
+        return 1;
+      }
+    }
+    // ---- L6: for (;;) — the catch-all. No shape fit, so the loop
+    // restarts map to `continue` (the for re-enters at its top = the
+    // header), the exits to break/goto, and the body walks in layout
+    // order with the header first -- exact for every remaining shape
+    // (multi-back-edge loops, internal-branch headers, unguarded loops)
+    {
+      const uint32_t after = after_of(S, SP.pos[h], L, cont);
+      ctxs.push_back({h, after});
+      maybe_comment(ti);
+      put("  for (;;) {\n");
+      ++ind;
+      if (!walk(L, h, NONE, h))
+        return 2;
+      --ind;
+      put("  }\n");
+      ctxs.pop_back();
+      return 1;
+    }
+  }
+
+  // the structured entry point (emit_c_fn falls back to run_flat on
+  // false: every block placed AND every goto target labeled)
+  bool walk_structured() {
+    const uint32_t nb = fn.nblocks();
+    SP = make_struct_plan(fn, P);
+    done_.assign(nb, 0);
+    need_lb.assign(nb, 0);
+    have_lb.assign(nb, 0);
+    ctxs.clear();
+    ind = 1;
+    if (P.order.empty())
+      return true;
+    // labels for the backward jumps, precomputed like the flat path's
+    // mark_referenced_blocks: any edge to an EARLIER block that is not a
+    // loop's own back edge (those route as continue) can only be a goto,
+    // and a goto to an already-emitted block needs its label then and
+    // there -- so the mask must be known before the walk starts
+    for (uint32_t x : P.order) {
+      for (uint32_t y : {fn.succ0(x), fn.succ1(x)}) {
+        if (y == NONE || y >= nb || SP.pos[y] == NONE)
+          continue;
+        if (SP.pos[y] < SP.pos[x] && !SP.is_header(y))
+          need_lb[y] = 1;
+      }
+    }
+    std::vector<char> all(nb, 0);
+    for (uint32_t b : P.order)
+      all[b] = 1;
+    if (!walk(all, NONE, NONE))
+      return false;
+    for (uint32_t b : P.order) {
+      if (!done_[b])
+        return false; // a block the walk could not place
+      if (need_lb[b] && !have_lb[b])
+        return false; // a jump into a construct's middle
+    }
+    return true;
+  }
+};
+
+MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
+                                  bool multi_fn, const SrcMap &SM,
+                                  std::string_view fname) {
+  EmitPlan P = make_emit_plan(fn);
+  CEmit E(fn, P, SM);
+  E.is_main = is_main;
+  E.multi_fn = multi_fn;
+  E.build_tables();
+  std::string &s = E.s;
+  char buf[192];
   // signature (non-main: parameters are the first vregs, v0..vP-1)
   if (is_main) {
     s += "int main(void) {\n";
   } else {
     s += "static int64_t mjz_f" + std::to_string(fidx) + "(";
     for (uint32_t p = 0; p < fn.nparams; ++p)
-      s += p ? ", int64_t " + D(p) : "int64_t " + D(p);
+      s += p ? ", int64_t " + E.D(p) : "int64_t " + E.D(p);
     s += ") {\n";
     if (multi_fn)
       s += "  if (++mjz_depth > 512) { printf(\"TRAP\\n\"); exit(1); }\n";
   }
   // ---- source-location banner: which source lines this fn came from ----
-  // ("a rough idea of what happens": the emitted body below is annotated
-  // with line:col comments whenever the source location CHANGES)
   append_source_range_banner(s, fn, SM, is_main, fname, "  /* ", " */\n");
   // declarations: every slot WRITTEN by a non-dead instruction needs one
   // (written-but-unread slots still exist: e.g. a kept-for-trap Alloc whose
@@ -223,13 +1310,13 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
         if (P.dead[i])
           continue;
         uint32_t dst = fn.code[i].dst;
-        if (dst != NONE && dst < nv)
+        if (dst != NONE && dst < E.nv)
           written[slot_id(fn, dst)] = 1;
       }
     for (uint32_t sl = fn.nparams; sl < ns; ++sl) {
       if (!written[sl])
         continue;
-      std::snprintf(buf, sizeof buf, "  int64_t %s;\n", SN(sl).c_str());
+      std::snprintf(buf, sizeof buf, "  int64_t %s;\n", E.SN(sl).c_str());
       s += buf;
     }
   }
@@ -239,345 +1326,22 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
                   (long long)fn.stk_arrays[k].len);
     s += buf;
   }
-  // referenced labels (the shared mask: fallthrough-only blocks need none)
-  const std::vector<char> refd = mark_referenced_blocks(fn, P);
-  bool saw_exit = false;
-  // body, in layout order: one successor falls through, goto elided.
-  // A /* line:col */ comment appears whenever the source location of the
-  // emitted instructions CHANGES (consecutive instrs from one source
-  // statement share one comment; pass-synthesized instrs carry no src and
-  // emit none).
-  uint32_t last_src = NONE;
-  for (uint32_t b : P.order) {
-    if (refd[b]) {
-      std::snprintf(buf, sizeof buf, "L%u:;\n", (unsigned)b);
-      s += buf;
-    }
-    for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
-      const Instr &I = fn.code[i];
-      if (P.dead[i] || elide[i])
-        continue;
-      if (SM.ok() && I.src != NONE && I.src != last_src) {
-        char lb[48];
-        if (SM.at(I.src, lb, sizeof lb)) {
-          s += "  /* ";
-          s += lb;
-          s += " */\n";
-        }
-        last_src = I.src;
-      }
-      switch (I.k) {
-      case K::Phi:
-        break; // destroyed input has none
-      case K::Const:
-        if (!P.dead[i]) { // multi-def slot: a real write of THIS constant
-          val_t c = I.c;
-          if (c >= -2147483647 && c <= 2147483647)
-            std::snprintf(buf, sizeof buf, "  %s = %lld;\n", D(I.dst).c_str(),
-                          (long long)c);
-          else
-            std::snprintf(buf, sizeof buf, "  %s = UINT64_C(0x%016llx);\n",
-                          D(I.dst).c_str(), (unsigned long long)(uint64_t)c);
-          s += buf;
-        }
-        break; // dead ones are inlined at their uses
-      case K::Copy:
-        if (D(I.dst) == V(I.a))
-          break; // same slot after coalescing: a no-op self-assignment
-        std::snprintf(buf, sizeof buf, "  %s = %s;\n", D(I.dst).c_str(),
-                      V(I.a).c_str());
-        s += buf;
-        break;
-      case K::Bin: {
-        if (I.b == B::Add || I.b == B::Sub || I.b == B::Mul) {
-          const char *op = I.b == B::Add ? "+" : (I.b == B::Sub ? "-" : "*");
-          std::snprintf(buf, sizeof buf,
-                        "  %s = (int64_t)((uint64_t)%s %s (uint64_t)%s);\n",
-                        D(I.dst).c_str(), V(I.a).c_str(), op, V(I.b2).c_str());
-          s += buf;
-        } else if (I.b == B::Div || I.b == B::Mod) {
-          const char *op = I.b == B::Div ? "/" : "%";
-          bool bc = I.b2 < nv && P.kc[I.b2];
-          val_t bv = bc ? P.kv[I.b2] : 0;
-          bool ac = I.a < nv && P.kc[I.a];
-          val_t av = ac ? P.kv[I.a] : 0;
-          bool always = bc && (bv == 0 || (bv == -1 && ac && av == INT64_MIN));
-          // a trap must abort the WHOLE program. `return 1` only does that
-          // from main; inside a callee it would hand control back to the
-          // caller, which would keep running past the trap (the arena and
-          // stack-array guards below already use exit(1) -- these three
-          // div/mod sites must too)
-          const std::string trap_stmt = is_main ? "return 1" : "exit(1)";
-          if (always) {
-            s += "  printf(\"TRAP\\n\"); " + trap_stmt + ";\n";
-            break;
-          }
-          if (I.nt) {
-            // PROVEN trap-free (range/alias analysis): no guard at all --
-            // this is the `h != 0` loop-divisor case, where the guard is
-            // dead weight the analysis has already discharged
-          } else if (bc && bv == -1)
-            s += "  if (" + V(I.a) + " == INT64_MIN) { printf(\"TRAP\\n\"); " +
-                 trap_stmt + "; }\n";
-          else if (!bc)
-            s += "  if (" + V(I.b2) + " == 0 || (" + V(I.a) +
-                 " == INT64_MIN && " + V(I.b2) +
-                 " == -1)) { printf(\"TRAP\\n\"); " + trap_stmt + "; }\n";
-          std::snprintf(buf, sizeof buf, "  %s = %s %s %s;\n", D(I.dst).c_str(),
-                        V(I.a).c_str(), op, V(I.b2).c_str());
-          s += buf;
-        } else if (I.b == B::And || I.b == B::Or || I.b == B::Xor) {
-          const char *op = I.b == B::And ? "&" : (I.b == B::Or ? "|" : "^");
-          std::snprintf(buf, sizeof buf,
-                        "  %s = (int64_t)((uint64_t)%s %s (uint64_t)%s);\n",
-                        D(I.dst).c_str(), V(I.a).c_str(), op, V(I.b2).c_str());
-          s += buf;
-        } else if (I.b == B::MulHi) {
-          std::snprintf(buf, sizeof buf,
-                        "  %s = (int64_t)(((unsigned __int128)(uint64_t)%s * "
-                        "(uint64_t)%s) >> 64);\n",
-                        D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
-          s += buf;
-        } else if (I.b == B::Shl || I.b == B::LShr || I.b == B::AShr) {
-          // amounts masked to 6 bits, matching the interpreters/VM exactly
-          if (I.b == B::Shl)
-            std::snprintf(
-                buf, sizeof buf,
-                "  %s = (int64_t)((uint64_t)%s << ((uint64_t)%s & 63));\n",
-                D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
-          else if (I.b == B::LShr)
-            std::snprintf(
-                buf, sizeof buf,
-                "  %s = (int64_t)((uint64_t)%s >> ((uint64_t)%s & 63));\n",
-                D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
-          else
-            std::snprintf(buf, sizeof buf,
-                          "  %s = %s >> (int64_t)((uint64_t)%s & 63);\n",
-                          D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
-          s += buf;
-        } else {
-          std::snprintf(buf, sizeof buf, "  %s = (%s %s %s);\n",
-                        D(I.dst).c_str(), V(I.a).c_str(), cmp_txt(I.b),
-                        V(I.b2).c_str());
-          s += buf;
-        }
-        break;
-      }
-      case K::Br:
-        if (I.t != P.next[b]) { // else: fall through
-          std::snprintf(buf, sizeof buf, "  goto L%u;\n", (unsigned)I.t);
-          s += buf;
-        }
-        break;
-      case K::Cbr: {
-        uint32_t tgt = NONE;
-        if (P.fuse[i] != NONE) { // fused: branch on the comparison itself;
-          // when the TRUE arm is the fallthrough, the NOT of the compare is
-          // folded INTO the compare: `if (!(a<b)) goto L;` -> `if (a>=b) goto
-          // L;`
-          const Instr &D = fn.code[P.fuse[i]];
-          std::string pos, neg;
-          { // unsigned-compare pretty-printer: (v ^ INT64_MIN) < (K ^ MIN)
-            // as SIGNED compare on the xor'd values is exactly the UNSIGNED
-            // compare v < K — emit it in that readable form
-            auto flip = [](B o) -> B {
-              switch (o) {
-              case B::Lt:
-                return B::Gt;
-              case B::Le:
-                return B::Ge;
-              case B::Gt:
-                return B::Lt;
-              case B::Ge:
-                return B::Le;
-              default:
-                return o;
-              }
-            };
-            uint32_t xv = xorbase(D.a), yv = xorbase(D.b2);
-            bool left = xv != NONE && yv == NONE && D.b2 < nv && P.kc[D.b2];
-            bool right = yv != NONE && xv == NONE && D.a < nv && P.kc[D.a];
-            if (left || right) {
-              uint32_t v = left ? xv : yv;
-              val_t bound = (val_t)((uint64_t)(left ? P.kv[D.b2] : P.kv[D.a]) ^
-                                    (uint64_t)INT64_MIN);
-              B op = left ? D.b : flip(D.b); // normalize: v on the left
-              char btxt[40];
-              if (bound >= 0 && bound <= 3037000499ll)
-                std::snprintf(btxt, sizeof btxt, "(uint64_t)%lld",
-                              (long long)bound);
-              else
-                std::snprintf(btxt, sizeof btxt, "UINT64_C(0x%016llx)",
-                              (unsigned long long)(uint64_t)bound);
-              pos = "((uint64_t)" + V(v) + " " + cmp_txt(op) + " " + btxt + ")";
-              neg = "((uint64_t)" + V(v) + " " + neg_txt(op) + " " + btxt + ")";
-            } else {
-              pos = "(" + V(D.a) + " " + cmp_txt(D.b) + " " + V(D.b2) + ")";
-              neg = "(" + V(D.a) + " " + neg_txt(D.b) + " " + V(D.b2) + ")";
-            }
-          }
-          if (I.f == P.next[b]) { // false arm falls through
-            std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n", pos.c_str(),
-                          (unsigned)I.t);
-            s += buf;
-          } else if (I.t == P.next[b]) { // true arm falls through: negated
-            std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n", neg.c_str(),
-                          (unsigned)I.f);
-            s += buf;
-          } else {
-            std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n", pos.c_str(),
-                          (unsigned)I.t);
-            s += buf;
-            std::snprintf(buf, sizeof buf, "  goto L%u;\n", (unsigned)I.f);
-            s += buf;
-          }
-          break;
-        }
-        if (I.a < nv && P.kc[I.a]) { // constant condition
-          tgt = (P.kv[I.a] != 0) ? I.t : I.f;
-          if (tgt != P.next[b]) {
-            std::snprintf(buf, sizeof buf, "  goto L%u;\n", (unsigned)tgt);
-            s += buf;
-          }
-          break;
-        }
-        std::string cond = "(" + V(I.a) + " != 0)";
-        if (I.f == P.next[b]) { // false arm falls through
-          std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n", cond.c_str(),
-                        (unsigned)I.t);
-          s += buf;
-        } else if (I.t == P.next[b]) { // true arm falls through: invert
-          std::snprintf(buf, sizeof buf, "  if (!(%s)) goto L%u;\n",
-                        cond.c_str(), (unsigned)I.f);
-          s += buf;
-        } else {
-          std::snprintf(buf, sizeof buf, "  if %s goto L%u;\n", cond.c_str(),
-                        (unsigned)I.t);
-          s += buf;
-          std::snprintf(buf, sizeof buf, "  goto L%u;\n", (unsigned)I.f);
-          s += buf;
-        }
-        break;
-      }
-      case K::Print:
-        std::snprintf(buf, sizeof buf,
-                      "  printf(\"%%lld\\n\", (long long)%s);\n",
-                      V(I.a).c_str());
-        s += buf;
-        break;
-      case K::Bkpt: // observation point: no code (the line:col comment
-        s += "  /* breakpoint */\n"; // above already locates it); observed
-        break;                       // values are debug-only, not printed
-      case K::Exit:
-        saw_exit = true;
-        s += "  return 0;\n";
-        break;
-      case K::Alloc:
-        if (I.dst < nv &&
-            arr_of[I.dst] >= 0) { // local: zero-fill a stack array
-          std::snprintf(buf, sizeof buf, "  memset(%s, 0, sizeof %s);\n",
-                        arr_name(arr_of[I.dst]).c_str(),
-                        arr_name(arr_of[I.dst]).c_str());
-          s += buf;
-        } else {
-          std::snprintf(buf, sizeof buf, "  %s = mjz_alloc(%s);\n",
-                        D(I.dst).c_str(), V(I.a).c_str());
-          s += buf;
-        }
-        break;
-      case K::Load:
-        if (I.a < nv &&
-            arr_of[I.a] >= 0) { // local array: direct + bounds check
-          emit_arr_bounds(I);
-          std::snprintf(buf, sizeof buf, "  %s = %s[%s];\n", D(I.dst).c_str(),
-                        arr_name(arr_of[I.a]).c_str(), V(I.b2).c_str());
-          s += buf;
-        } else if (I.nt) { // arena, PROVEN in bounds: direct access
-          std::snprintf(buf, sizeof buf, "  %s = mjz_arena[%s + %s];\n",
-                        D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
-          s += buf;
-        } else {
-          std::snprintf(buf, sizeof buf, "  %s = mjz_load(%s, %s);\n",
-                        D(I.dst).c_str(), V(I.a).c_str(), V(I.b2).c_str());
-          s += buf;
-        }
-        break;
-      case K::Store:
-        if (I.a < nv &&
-            arr_of[I.a] >= 0) { // local array: direct + bounds check
-          emit_arr_bounds(I);
-          std::snprintf(buf, sizeof buf, "  %s[%s] = %s;\n",
-                        arr_name(arr_of[I.a]).c_str(), V(I.b2).c_str(),
-                        V(I.c2).c_str());
-          s += buf;
-        } else if (I.nt) { // arena, PROVEN in bounds: direct access
-          std::snprintf(buf, sizeof buf, "  mjz_arena[%s + %s] = %s;\n",
-                        V(I.a).c_str(), V(I.b2).c_str(), V(I.c2).c_str());
-          s += buf;
-        } else {
-          std::snprintf(buf, sizeof buf, "  mjz_store(%s, %s, %s);\n",
-                        V(I.a).c_str(), V(I.b2).c_str(), V(I.c2).c_str());
-          s += buf;
-        }
-        break;
-      case K::Len:
-        if (I.a < nv && arr_of[I.a] >= 0) { // local: length is a constant
-          std::snprintf(buf, sizeof buf, "  %s = %lld;\n", D(I.dst).c_str(),
-                        (long long)fn.stk_arrays[arr_of[I.a]].len);
-          s += buf;
-        } else {
-          std::snprintf(buf, sizeof buf, "  %s = mjz_len(%s);\n",
-                        D(I.dst).c_str(), V(I.a).c_str());
-          s += buf;
-        }
-        break;
-      case K::Input:
-        std::snprintf(buf, sizeof buf, "  %s = mjz_input();\n",
-                      D(I.dst).c_str());
-        s += buf;
-        break;
-      case K::Depth: // frames incl. main: mjz_depth counts CALLEES (main=0),
-        // so +1; in main it is provably 1 (nothing below the entry frame)
-        if (is_main) {
-          std::snprintf(buf, sizeof buf, "  %s = 1;\n", D(I.dst).c_str());
-        } else {
-          std::snprintf(buf, sizeof buf, "  %s = mjz_depth + 1;\n",
-                        D(I.dst).c_str());
-        }
-        s += buf;
-        break;
-      case K::Call: {
-        std::string as{};
-        for (size_t k = 0; k < I.args.size(); ++k)
-          as += k ? ", " + V(I.args[k]) : V(I.args[k]);
-        std::snprintf(buf, sizeof buf, "  %s = mjz_f%u(%s);\n",
-                      D(I.dst).c_str(), (unsigned)I.c, as.c_str());
-        s += buf;
-        break;
-      }
-      case K::Ret:
-        if (multi_fn)
-          s += "  MJZ_RET(" + V(I.a) + ");\n";
-        else // main has no Ret; this is defensive
-          s += "  return " + V(I.a) + ";\n";
-        break;
-      }
-    }
+  const size_t body_start = s.size();
+  // ---- the body: structured first, the flat pre-structuring fallback ----
+  if (!E.walk_structured()) {
+    s.resize(body_start);
+    E.last_src = NONE;
+    E.last_instr = NONE;
+    E.saw_exit = false;
+    E.ind = 1;
+    E.run_flat();
   }
-  // did the LAST emitted block end in a Ret? then control can never fall
+  // did the LAST emitted instr end in a Ret? then control can never fall
   // off the end of the function and the safety epilogue is dead text
-  bool ends_ret = false;
-  if (!P.order.empty()) {
-    uint32_t lb = P.order.back();
-    for (uint32_t i = fn.blocks[lb].end; i-- > fn.blocks[lb].begin;) {
-      if (P.dead[i])
-        continue;
-      ends_ret = (fn.code[i].k == K::Ret);
-      break;
-    }
-  }
+  const bool ends_ret =
+      E.last_instr != NONE && fn.code[E.last_instr].k == K::Ret;
   if (is_main)
-    s += saw_exit ? "}\n" : "  return 0;\n}\n";
+    s += E.saw_exit ? "}\n" : "  return 0;\n}\n";
   else if (ends_ret)
     s += "}\n"; // every emitted path returned: nothing can fall through
   else          // unreachable-fallthrough safety for non-void fns

@@ -57,7 +57,6 @@ L2:;
 int main(void) {
   /* main: source lines 14..44 */
   int64_t r0;
-  int64_t r1;
   int64_t r2;
   int64_t r3;
   int64_t r4;
@@ -65,133 +64,126 @@ int main(void) {
   int64_t r6;
   int64_t r7;
   int64_t r8;
+  int64_t r9;
   /* 26:9 */
-  r0 = mjz_input();
+  r3 = mjz_input();
   /* 27:9 */
-  r1 = mjz_input();
-  r3 = (r0 < 0);
-  r2 = (512 <= r0);
-  r2 = (int64_t)((uint64_t)r3 | (uint64_t)r2);
-  if (!((r2 != 0))) goto L42;
-  printf("TRAP\n"); return 1;
+  r4 = mjz_input();
+  r2 = (r3 < 0);
+  r5 = (512 <= r3);
+  r2 = (int64_t)((uint64_t)r2 | (uint64_t)r5);
+  if (r2 != 0) {
+    printf("TRAP\n"); return 1;
+  } else {
+    r2 = (int64_t)((uint64_t)r3 & (uint64_t)1);
+  }
 L45:;
   /* 28:1 */
   printf("%lld\n", (long long)r2);
-  r5 = 511;
-  r4 = r0;
-L48:;
+  r5 = r3;
+  r7 = 511;
   /* 14:16 */
-  if (r1 != 0) goto L51;
-  r1 = r4;
+  while (r4 != 0) {
+    /* 14:56 */
+    if (r4 == 0 || (r5 == INT64_MIN && r4 == -1)) { printf("TRAP\n"); return 1; }
+    r6 = r5 % r4;
+    r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
+    if (r7 < 0) goto L55;
+    r5 = r4;
+    r4 = r6;
+  }
+  r4 = r5;
 L56:;
   /* 29:1 */
-  printf("%lld\n", (long long)r1);
+  printf("%lld\n", (long long)r4);
   /* 30:7 */
-  r1 = mjz_f1(r0);
+  r4 = mjz_f1(r3);
   /* 30:1 */
-  printf("%lld\n", (long long)r1);
-  r1 = (1 <= r0);
-  r0 = (int64_t)((uint64_t)r0 - (uint64_t)1);
-  r2 = (int64_t)((uint64_t)0 - (uint64_t)r1);
-  r0 = (int64_t)((uint64_t)r0 & (uint64_t)r2);
-  r0 = (int64_t)((uint64_t)r1 + (uint64_t)r0);
-  r2 = (int64_t)((uint64_t)r0 & (uint64_t)1);
-  r3 = (int64_t)((uint64_t)r2 + (uint64_t)r2);
-  r4 = (int64_t)((uint64_t)r0 - (uint64_t)r2);
-  r2 = (int64_t)((uint64_t)r4 >> ((uint64_t)1 & 63));
-  r3 = (int64_t)((uint64_t)r3 + (uint64_t)r4);
-  r1 = (int64_t)((uint64_t)r3 - (uint64_t)1);
-  r1 = (int64_t)((uint64_t)r2 * (uint64_t)r1);
-  r0 = (int64_t)((uint64_t)r0 + (uint64_t)r1);
-  /* 35:1 */
-  printf("%lld\n", (long long)r0);
-  /* 37:9 */
-  r0 = mjz_input();
-  r1 = r0 >> (int64_t)((uint64_t)63 & 63);
-  r2 = (int64_t)((uint64_t)r0 ^ (uint64_t)r1);
-  r2 = (int64_t)((uint64_t)r2 - (uint64_t)r1);
-  r2 = (int64_t)(((unsigned __int128)(uint64_t)r2 * (uint64_t)UINT64_C(0x924924924924924a)) >> 64);
-  r2 = (int64_t)((uint64_t)r2 >> ((uint64_t)2 & 63));
-  r2 = (int64_t)((uint64_t)r1 ^ (uint64_t)r2);
-  r1 = (int64_t)((uint64_t)r2 - (uint64_t)r1);
-  /* 38:1 */
-  printf("%lld\n", (long long)r1);
-  r1 = (int64_t)((uint64_t)r1 * (uint64_t)7);
-  r0 = (int64_t)((uint64_t)r0 - (uint64_t)r1);
-  /* 39:1 */
-  printf("%lld\n", (long long)r0);
-  /* 41:9 */
-  r0 = mjz_alloc(8);
-  /* 43:17 */
-  mjz_arena[r0 + 0] = 0;
-  mjz_arena[r0 + 1] = 3;
-  mjz_arena[r0 + 2] = 6;
-  mjz_arena[r0 + 3] = 9;
-  mjz_arena[r0 + 4] = 12;
-  mjz_arena[r0 + 5] = 15;
-  mjz_arena[r0 + 6] = 18;
-  mjz_arena[r0 + 7] = 21;
-  /* 44:16 */
-  r4 = 0;
-  /* 44:19 */
-  r5 = 7;
-  /* 44:22 */
-  r1 = mjz_input();
-  r6 = 511;
-L59:;
-  /* 19:3 */
-  if (r5 >= r4) goto L62;
-  /* 19:25 */
-  r0 = -1;
-L76:;
-L77:;
-  /* 44:1 */
-  printf("%lld\n", (long long)r0);
-  return 0;
-L42:;
-  r2 = (int64_t)((uint64_t)r0 & (uint64_t)1);
-  goto L45;
-L51:;
-  /* 14:56 */
-  if (r1 == 0 || (r4 == INT64_MIN && r1 == -1)) { printf("TRAP\n"); return 1; }
-  r6 = r4 % r1;
+  printf("%lld\n", (long long)r4);
+  r4 = (1 <= r3);
+  r3 = (int64_t)((uint64_t)r3 - (uint64_t)1);
+  r5 = (int64_t)((uint64_t)0 - (uint64_t)r4);
+  r3 = (int64_t)((uint64_t)r3 & (uint64_t)r5);
+  r3 = (int64_t)((uint64_t)r4 + (uint64_t)r3);
+  r4 = (int64_t)((uint64_t)r3 & (uint64_t)1);
+  r5 = (int64_t)((uint64_t)r4 + (uint64_t)r4);
+  r6 = (int64_t)((uint64_t)r3 - (uint64_t)r4);
+  r4 = (int64_t)((uint64_t)r6 >> ((uint64_t)1 & 63));
+  r5 = (int64_t)((uint64_t)r5 + (uint64_t)r6);
   r5 = (int64_t)((uint64_t)r5 - (uint64_t)1);
-  if (r5 >= 0) goto L79;
+  r4 = (int64_t)((uint64_t)r4 * (uint64_t)r5);
+  r3 = (int64_t)((uint64_t)r3 + (uint64_t)r4);
+  /* 35:1 */
+  printf("%lld\n", (long long)r3);
+  /* 37:9 */
+  r4 = mjz_input();
+  r7 = r4 >> (int64_t)((uint64_t)63 & 63);
+  r6 = (int64_t)((uint64_t)r4 ^ (uint64_t)r7);
+  r6 = (int64_t)((uint64_t)r6 - (uint64_t)r7);
+  r8 = (int64_t)(((unsigned __int128)(uint64_t)r6 * (uint64_t)UINT64_C(0x924924924924924a)) >> 64);
+  r8 = (int64_t)((uint64_t)r8 >> ((uint64_t)2 & 63));
+  r8 = (int64_t)((uint64_t)r7 ^ (uint64_t)r8);
+  r7 = (int64_t)((uint64_t)r8 - (uint64_t)r7);
+  /* 38:1 */
+  printf("%lld\n", (long long)r7);
+  r7 = (int64_t)((uint64_t)r7 * (uint64_t)7);
+  r4 = (int64_t)((uint64_t)r4 - (uint64_t)r7);
+  /* 39:1 */
+  printf("%lld\n", (long long)r4);
+  /* 41:9 */
+  r4 = mjz_alloc(8);
+  /* 43:17 */
+  mjz_arena[r4 + 0] = 0;
+  mjz_arena[r4 + 1] = 3;
+  mjz_arena[r4 + 2] = 6;
+  mjz_arena[r4 + 3] = 9;
+  mjz_arena[r4 + 4] = 12;
+  mjz_arena[r4 + 5] = 15;
+  mjz_arena[r4 + 6] = 18;
+  mjz_arena[r4 + 7] = 21;
+  /* 44:22 */
+  r6 = mjz_input();
+  r7 = 7;
+  r5 = 0;
+  r2 = 511;
+  /* 19:3 */
+  while (r7 >= r5) {
+    /* 20:14 */
+    r8 = (int64_t)((uint64_t)r5 + (uint64_t)r7);
+    r9 = r8 >> (int64_t)((uint64_t)63 & 63);
+    r9 = (int64_t)((uint64_t)r9 & (uint64_t)1);
+    r8 = (int64_t)((uint64_t)r8 + (uint64_t)r9);
+    r8 = r8 >> (int64_t)((uint64_t)1 & 63);
+    /* 21:8 */
+    r9 = mjz_load(r4, r8);
+    /* 21:3 */
+    if (r6 == r9) goto L65;
+    /* 22:3 */
+    if (r9 >= r6) goto L70;
+    /* 22:37 */
+    r5 = (int64_t)((uint64_t)r8 + (uint64_t)1);
+    r2 = (int64_t)((uint64_t)r2 - (uint64_t)1);
+    if (r2 < 0) goto L74;
+L75:;
+    continue;
+L70:;
+    /* 23:23 */
+    r7 = (int64_t)((uint64_t)r8 - (uint64_t)1);
+    r2 = (int64_t)((uint64_t)r2 - (uint64_t)1);
+    if (r2 < 0) goto L74;
+    goto L75;
+  }
+  /* 44:1 */
+  printf("%lld\n", (long long)-1);
+  return 0;
+L55:;
   printf("TRAP\n"); return 1;
   goto L56;
-L79:;
-  r4 = r1;
-  r1 = r6;
-  goto L48;
-L62:;
-  /* 20:14 */
-  r7 = (int64_t)((uint64_t)r4 + (uint64_t)r5);
-  r8 = r7 >> (int64_t)((uint64_t)63 & 63);
-  r8 = (int64_t)((uint64_t)r8 & (uint64_t)1);
-  r7 = (int64_t)((uint64_t)r7 + (uint64_t)r8);
-  r7 = r7 >> (int64_t)((uint64_t)1 & 63);
-  /* 21:8 */
-  r8 = mjz_load(r0, r7);
-  /* 21:3 */
-  if (r1 != r8) goto L66;
-  r0 = r7;
-  goto L76;
-L66:;
-  /* 22:3 */
-  if (r8 >= r1) goto L70;
-  /* 22:37 */
-  r4 = (int64_t)((uint64_t)r7 + (uint64_t)1);
-  r6 = (int64_t)((uint64_t)r6 - (uint64_t)1);
-  if (r6 < 0) goto L74;
-L75:;
-  goto L59;
-L70:;
-  /* 23:23 */
-  r5 = (int64_t)((uint64_t)r7 - (uint64_t)1);
-  r6 = (int64_t)((uint64_t)r6 - (uint64_t)1);
-  if (r6 < 0) goto L74;
-  goto L75;
+L65:;
+  printf("%lld\n", (long long)r8);
+  return 0;
 L74:;
   printf("TRAP\n"); return 1;
-  goto L77;
+  printf("%lld\n", (long long)r0);
+  return 0;
 }

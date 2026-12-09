@@ -53,9 +53,14 @@ src/minijz/           the compiler as a header-only constexpr library
                         vm_step (steppable VmCtx + vm_run) +
                         interp_ssa (the SSA interpreter) — the vm tripart,
                         bytecode, emit_plan (EmitPlan), stack_alloc,
-                        emit_c (+ emit_c_impl), emit_x64 (+ emit_x64_impl:
-                        codegen) + regalloc (the chordal allocator) +
-                        regaudit (+ regaudit_impl: the --reg-audit table)
+                        structurize (the C backend's structure analysis:
+                        dominance intervals, natural loops, immediate
+                        post-dominators — the while/do/for/if shapes),
+                        emit_c (+ emit_c_impl: the structured emitter with
+                        the flat goto/label fallback), emit_x64 (+
+                        emit_x64_impl: codegen) + regalloc (the chordal
+                        allocator) + regaudit (+ regaudit_impl: the
+                        --reg-audit table)
   runtime/astrun.hpp     the AST oracle (reference semantics)
   prog/                  program (LIGHT types + the compile() boundary),
                         compile_impl (the pipeline body), printers (IR/
