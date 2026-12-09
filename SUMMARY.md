@@ -167,32 +167,3 @@ oracles, stress ALL PASS, the native random window 601-700 0 with
   (correct output, just unstructured).
 * The standing ckpt-44 threads (the s71 fuzz round, the author's
   next re-take, the both-arms-one-target cbr domain) unchanged.
-
-## 6. The aa11 round ( the author 's 22e25b0 question , answered )
-
-The author pushed our commits upstream and asked why aa11_collatz
-still compiles to a label/goto soup -- " is the structurizer just for
-1 source ??!! " . The answer : it was ONE unlabelable jump away from
-structure . The OR-chain 's two guards share their arm entry ; the
-first guard 's then-only if claimed it and emitted it inside its
-braces ; the second guard 's plain branch then could not route into
-that already-emitted text ( arm_stmt 's done-but-unlabeled bail -- a
-forward-LAYOUT target never labeled by the prepass ) , the fatal
-propagated , and the whole function fell back flat . Two try_if
-gates fix it :
-1. the OUTSIDE-ENTRY LABEL gate -- a claimed block entered from
-   outside the construct must carry a label ( the emission order is
-   not the layout order ) ;
-2. the ARM-ENTRY POSITION gate ( the one the first gate exposed ) --
-   an arm 's first layout member must be its own entry : the
-   shared-tail pairs sit tail-before-head in the flat layout , so the
-   arm walk would open on the wrong block ( the second and third
-   seeds never updated -- caught by --run , all four backends
-   compared ) .
-aa11 now emits the for ( ;; ) with break / continue , the OR-chain
-diamond and 18 real constructs ( 34 -> 30 gotos , the remainder the
-shared tails ) ; the 47-file corpus drops 501 -> 299 gotos ( -40 % ) .
-Batteries : units 6507/0 , parity 146/146 , selftest 208/0 ,
-differential fuzz 1-300 0 , FOUR native random windows ( 601-1000 )
-0 mismatches at -O0/-O2 C+asm vs the oracle , kernel fuzz 30000 0 ,
-stress ALL PASS , fuzz parity 1-300 OK .

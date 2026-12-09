@@ -61,32 +61,6 @@ Read SUMMARY.md (same zip root) first. The repos at session close:
 * fuzz_run.hpp: the native gate auto-saves .mjz/.flags/.in on a
   BUILD failure now (the differential gate's behavior).
 
-## The aa11 round ( checkpoint 46 )
-
-* The author's 22e25b0 ( " why is this not compiled well " ) answered
-  and fixed at 5e0e1cf: the outside-entry label gate + the arm-entry
-  position gate in try_if ( see SUMMARY.md 6 ) . aa11 structures now
-  ( for(;;) + 18 constructs ) , the corpus 501 -> 299 gotos , every
-  battery green .
-* The vendored mjz_lib rides origin/fix @ 33a7e42 -- the String fix
-  branch is now AHEAD by bf8f19d ( the lib-side structuring algo ,
-  opt/structure.hpp + the s72 fuzz round + the ALGO.md corrections )
-  ; a follow-up should bump the vendored clone and consider porting
-  the structurize tables onto calculate_structure_plan .
-
-## The author 's next direction ( ee05c9d , landed while we worked )
-
-" i think we can use dominance frontiers and idf to see where merge
-of 2 locations existing and imply that they r exists of if-else or
-entry of do-while " -- the shape detection could ride the FORWARD
-dominance frontiers ( cd.hpp / idf.hpp , the lib kernels ) instead
-of the post-dominator join table : DF[guard] answers the merge block
-directly , the do-while entry = the preheader / back-edge merge .
-The current pdom-based tables and the two new try_if gates stand
-verified ( see above ) ; the DF / IDF rebase is the design thread to
-pick up next -- worth doing against the lib 's own cd.hpp kernels
-and the new opt/structure.hpp plan rider .
-
 ## The open threads
 
 * The structured output leaves an ORPHAN LABEL now and then: the

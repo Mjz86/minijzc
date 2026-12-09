@@ -886,49 +886,6 @@ struct CEmit {
       return 0; // a wrap-around made the guard its own successor
     if (!any_t && !any_e)
       return 0; // both arms jump straight to the join
-    // the outside-entry gate: a claimed block entered from OUTSIDE
-    // the construct must carry a label, because the EMISSION order
-    // is not the layout order -- a construct claims its arms and
-    // emits them synchronously, so a forward-LAYOUT outside entry
-    // ( never labeled by the prepass ) can land in text that is
-    // already out, and arm_stmt cannot recover there ( the aa11
-    // shape: the OR-chain 's two guards share one arm entry -- the
-    // first guard 's then-only if claims it, the second guard 's
-    // plain branch cannot route into it ). The construct bails; the
-    // plain path routes the same edges with the labels it sets
-    // itself. The guard itself is exempt: it emits at the walk 's
-    // own position, its layout-predecessor 's fall never jumps.
-    auto ownable = [&](const std::vector<char> &own_set) {
-      for (uint32_t y = 0; y < nb; ++y) {
-        if (own_set[y])
-          continue; // the construct 's own edges route inside it
-        for (uint32_t t : {fn.succ0(y), fn.succ1(y)}) {
-          if (t == NONE || t >= nb || !own_set[t] || t == b)
-            continue;
-          if (!need_lb[t])
-            return false; // an unlabelable outside entry
-        }
-      }
-      return true;
-    };
-    // the arm-entry position gate: an arm 's first member in LAYOUT
-    // order must be its ENTRY ( the branch 's target ) -- the
-    // construct falls into the arm textually , so any member sitting
-    // before the entry would run first and the arm would answer the
-    // wrong block ( the aa11 shape : the shared-tail pair where the
-    // flat layout orders the tail BEFORE its own head , and the arm
-    // enters at the head ) . the loop ladder 's own " bm == stay "
-    // test is this same rule for the guarded loop 's body .
-    auto arm_entry_ok = [&](const std::vector<char> &arm,
-                            uint32_t entry) {
-      if (entry >= nb || !arm[entry])
-        return false;
-      for (uint32_t x = 0; x < nb; ++x)
-        if (arm[x] && x != entry && SP.pos[x] != NONE &&
-            SP.pos[x] < SP.pos[entry])
-          return false; // a member sits in the arm before the entry
-      return true;
-    };
     // the dead diamond: both arms are ONE all-dead block whose Br goes
     // straight to the join (the unrolled-test shape: an ifconv'd branch
     // whose two arms re-join immediately). Nothing on either path emits
@@ -958,8 +915,6 @@ struct CEmit {
         for (uint32_t x = 0; x < nb; ++x)
           if (ts[x] || es[x])
             own[x] = 1;
-        if (!ownable(own))
-          return 0; // an outside entry into the diamond 's arms
         if (after_of_own(S, b, own, cont) != j)
           return 0; // the fall-through lands elsewhere: keep the branch
         done_[b] = 1;
@@ -1007,14 +962,7 @@ struct CEmit {
             own[x] = 1;
         return after_of(S, SP.pos[b], own, cont);
       };
-      if (terminal(ts0) && arm_entry_ok(ts0, C.t) && ownable([&] {
-            std::vector<char> own(nb, 0);
-            own[b] = 1;
-            for (uint32_t x = 0; x < nb; ++x)
-              if (ts0[x])
-                own[x] = 1;
-            return own;
-          }()) && cont_after(ts0) == C.f) {
+      if (terminal(ts0) && cont_after(ts0) == C.f) {
         const PosNeg pn = branch_texts(ti);
         done_[b] = 1;
         emit_body(b, ti);
@@ -1027,14 +975,7 @@ struct CEmit {
         put("  }\n");
         return 1;
       }
-      if (terminal(es0) && arm_entry_ok(es0, C.f) && ownable([&] {
-            std::vector<char> own(nb, 0);
-            own[b] = 1;
-            for (uint32_t x = 0; x < nb; ++x)
-              if (es0[x])
-                own[x] = 1;
-            return own;
-          }()) && cont_after(es0) == C.t) {
+      if (terminal(es0) && cont_after(es0) == C.t) {
         const PosNeg pn = branch_texts(ti);
         done_[b] = 1;
         emit_body(b, ti);
@@ -1054,11 +995,6 @@ struct CEmit {
     for (uint32_t x = 0; x < nb; ++x)
       if (ts[x] || es[x])
         own[x] = 1;
-    if (!ownable(own))
-      return 0; // an outside entry into the arms: keep the plain text
-    if ((any_t && !arm_entry_ok(ts, C.t)) ||
-        (any_e && !arm_entry_ok(es, C.f)))
-      return 0; // an arm does not open at its own entry
     const uint32_t after = after_of(S, SP.pos[b], own, cont);
     // the IMPLICIT-arm continuation gates run BEFORE a single line is
     // written: a then-only if falls to the join when its condition is
