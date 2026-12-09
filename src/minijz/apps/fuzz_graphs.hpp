@@ -868,11 +868,8 @@ static void fz_search(std::mt19937_64 &rng, KzRec &R) {
   {
     std::vector<uintlen_t> begin(n, 0), end(n, 0), par(n, kz_none());
     std::vector<std::pair<ulen, ulen>> tree{}, back{}, fwd{}, cross{};
-    // the CSR edge-identity face (search.hpp): every class callback
-    // carries ( from , EDGE , to ) -- the flat edge id rides along ,
-    // this reference compares the ( from , to ) pairs only
     auto push = [](std::vector<std::pair<ulen, ulen>> &v) {
-      return [&v](ulen a, ulen, ulen b) noexcept { v.push_back({a, b}); };
+      return [&v](ulen a, ulen b) noexcept { v.push_back({a, b}); };
     };
     auto dummy = [](auto &&...) noexcept {};
     gns::calculate_depth_first_intervals<V>(

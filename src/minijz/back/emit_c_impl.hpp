@@ -1247,21 +1247,12 @@ struct CEmit {
     // mark_referenced_blocks: any edge to an EARLIER block that is not a
     // loop's own back edge (those route as continue) can only be a goto,
     // and a goto to an already-emitted block needs its label then and
-    // there -- so the mask must be known before the walk starts.
-    // THE ENGINE'S ADDITION: an edge on the SESE removed list
-    // (SP.goto0/goto1 -- the engine's irreducible + cross rounds)
-    // demands its label even when the target IS a header: a removed
-    // edge into a loop header is a second entry, not the loop's own
-    // restart, so it routes as a jump to the target's label (the
-    // construct either provides it or the audit below falls back
-    // flat -- never a misroute)
+    // there -- so the mask must be known before the walk starts
     for (uint32_t x : P.order) {
-      for (int arm = 0; arm < 2; ++arm) {
-        const uint32_t y = arm ? fn.succ1(x) : fn.succ0(x);
+      for (uint32_t y : {fn.succ0(x), fn.succ1(x)}) {
         if (y == NONE || y >= nb || SP.pos[y] == NONE)
           continue;
-        const bool gone = (arm ? SP.goto1[x] : SP.goto0[x]) != 0;
-        if (SP.pos[y] < SP.pos[x] && (!SP.is_header(y) || gone))
+        if (SP.pos[y] < SP.pos[x] && !SP.is_header(y))
           need_lb[y] = 1;
       }
     }

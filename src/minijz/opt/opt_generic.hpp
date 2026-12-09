@@ -166,13 +166,8 @@ MJZ_CX_FN std::vector<char> calculate_reachable_mask(const auto &succs_rows,
           forest.edges[fill[b]++] = uintlen_t(s);
   }
   std::vector<uintlen_t> level(nb, 0), order(nb, 0), entries{entry};
-  // the CSR edge-identity face (search.hpp): the tree / visited
-  // callbacks carry ( node , EDGE , adj ) -- the flat edge id rides
-  // along ; this caller ignores it ( the mask reads the levels only )
   std::ignore = gns::calculate_breadth_first_levels_no_parent<V>(
-      level, order, forest, entries, [](uintlen_t, uintlen_t) noexcept {},
-      [](uintlen_t, uintlen_t, uintlen_t) noexcept {},
-      [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
+      level, order, forest, entries, gns::dummy_lambda_t{}, gns::dummy_lambda_t{}, gns::dummy_lambda_t{});
   for (uintlen_t b = 0; b < nb; ++b)
     reach[b] = char(!!level[b]);
   return reach;
