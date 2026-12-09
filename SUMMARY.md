@@ -109,7 +109,7 @@ committed examples/general.c + showcase.c artifacts are regenerated
 the slot renumbering in the diff is that, the construct shapes are
 this session).
 
-## 4. The state of the trees
+## 4. The state of the trees (pre-loop; see 5 for the round)
 
 minijzc: main at this session's commit on top of the author's
 17a42af (unpushed, no credentials; the zip's .git carries it). The
@@ -122,7 +122,42 @@ only). This box is GCC-only (no cmake/clang): the multi-TU build
 runs from the hand-rolled build/Makefile (-j1, the OOM trap), the
 cx proofs were compile-checked in the single-TU form.
 
-## 5. Open threads
+## 5. The step-loop round (the author landed WHILE we worked)
+
+The post-commit fetch answered with TWO new upstream commits, both
+incorporated:
+
+* bcf2e4f: the task spec for this very work ("implement the
+  structuring algo ... add it to the algo.md catalog with honesty,
+  fuzz it ... detecting ifs ekses whiles do whiles irriducible
+  gotoes fors") plus "use the latest fix branch as the lib" -- the
+  vendored mjz_lib now rides origin/fix @ 33a7e42 (the canon
+  re-faces: collect_exit_edges -> for_each_exit_edge with the CSR
+  edge-id identity, refine_by_keys -> the scalar-key span face).
+  The minijzc consumers were ported: loop_shape's loop_exit_target
+  and unswitch_shape's exit sweep to the callback face (the
+  (primary,X) pair skip became the arc's own id -- the degeneracy
+  guard makes them the same); icf's class refinement went icf-LOCAL
+  (the signatures are variable-length vectors and the kernel now
+  takes SCALAR keys -- hashing a signature to one uint64 could
+  collide two different signatures into one fold, an unsound
+  merge; the local grouping is the same stable-sort
+  rep-of-first-equal contract over the exact vectors); the fuzz
+  kernels (exits, equi) and the unit tests ride the new contract
+  with fresh oracles.
+* 87d29e5: the REAL sample program -- examples/audit/aa13_cipher.mjz
+  is "the thing i compiled to show" (the digit-stream Caesar; the
+  session's reconstructed sample produced byte-identical emitted C).
+  It structures exactly like the Ghidra reference: if (0 < r0) { do
+  { ... } while (r3 < r0); } else { ... }.
+
+The whole battery re-ran green on the merged tree (units 6507/0,
+parity 146/146, selftest 208/0, fuzz 1-300 + 301-600 0, fuzz parity
+1-300 OK, kernel fuzz 30000 0 -- now exercising the NEW kernel
+oracles, stress ALL PASS, the native random window 601-700 0 with
+100 C/asm builds).
+
+## 6. Open threads
 
 * The tce dispatch chains keep goto-exits for the shared tails
   (a jump into another construct's braces works but reads rough);

@@ -2049,47 +2049,78 @@ static void fz_exits(std::mt19937_64 &rng, KzRec &R) {
         succs[b].push_back(nb + 1 + kz_pick(rng, 2)); // junk
     }
   }
-  const uintlen_t sf =
-      kz_chance(rng, 60) ? kz_pick(rng, nb) : uintlen_t(opt_ns::none_v);
-  const uintlen_t st =
-      kz_chance(rng, 60) ? kz_pick(rng, nb) : uintlen_t(opt_ns::none_v);
+  // the CSR face: an exit IS its flat edge id (the canon re-face; the
+  // retired {from,to} pair was lossy on parallel arcs). The primary
+  // skip is an EDGE id picked from a random row's own slots.
+  const auto g = gns::make_basic_forest<V>(succs);
+  uintlen_t skip_edge = uintlen_t(opt_ns::none_v);
+  {
+    const ulen b0 = kz_pick(rng, nb);
+    if (!succs[b0].empty()) {
+      const ulen k = kz_pick(rng, ulen(succs[b0].size()));
+      ulen at = 0;
+      for (ulen e : g.index_range()[b0]) {
+        if (at == k) {
+          skip_edge = e;
+          break;
+        }
+        ++at;
+      }
+    }
+  }
   const uintlen_t f0 =
       kz_chance(rng, 40) ? kz_pick(rng, nb) : uintlen_t(opt_ns::none_v);
   const uintlen_t f1 =
       kz_chance(rng, 40) ? kz_pick(rng, nb) : uintlen_t(opt_ns::none_v);
-  std::vector<opt_ns::exit_edge_t> ex{};
-  const bool ran = opt_ns::collect_exit_edges(succs, inL, sf, st, f0, f1, ex);
-  // reference
-  std::vector<opt_ns::exit_edge_t> want{};
+  // the kernel walk: the emitted (edge, to) triples, slot order
+  std::vector<std::pair<uintlen_t, uintlen_t>> ex{};
+  const bool ran = opt_ns::for_each_exit_edge(
+      g, inL, skip_edge, f0, f1,
+      [&](uintlen_t, uintlen_t edge, uintlen_t to) noexcept {
+        ex.emplace_back(edge, to);
+      });
+  // reference: the contract walk over the raw rows (slot order, the
+  // same guards -- degeneracy, skip edge, forbidden targets)
+  std::vector<std::pair<uintlen_t, uintlen_t>> want{};
   bool wran = true;
-  for (ulen b = 0; b < nb && wran; ++b) {
-    if (!(b < inL.size() && inL[b]))
-      continue;
-    const auto &row = succs[b];
-    ulen valid = 0, distinct = 0, first = opt_ns::none_v;
-    for (const auto &s : row) {
-      if (s == opt_ns::none_v || s >= nb)
+  {
+    const auto in_l = [&](ulen i) noexcept {
+      return i < inL.size() && inL[i];
+    };
+    ulen edge_run = 0; // the flat slot cursor, the CSR row order
+    for (ulen b = 0; b < nb && wran; ++b) {
+      const ulen row_begin = edge_run;
+      edge_run += ulen(succs[b].size());
+      if (!in_l(b))
         continue;
-      ++valid;
-      if (first == opt_ns::none_v) {
-        first = s;
-        distinct = 1;
-      } else if (s != first)
-        distinct = 2;
-    }
-    if (valid >= 2 && distinct == 1 && first < inL.size() && !inL[first]) {
-      wran = false; // both arms on ONE outside target: degenerate
-      break;
-    }
-    for (const auto &s : row) {
-      if (s == opt_ns::none_v || s >= nb || inL[s])
-        continue;
-      if (b == sf && s == st)
-        continue;
-      want.push_back({b, s});
-      if (s == f0 || s == f1) {
-        wran = false;
+      const auto &row = succs[b];
+      ulen valid = 0, distinct = 0, first = opt_ns::none_v;
+      for (const auto &s : row) {
+        if (s == opt_ns::none_v || s >= nb)
+          continue;
+        ++valid;
+        if (first == opt_ns::none_v) {
+          first = s;
+          distinct = 1;
+        } else if (s != first)
+          distinct = 2;
+      }
+      if (valid >= 2 && distinct == 1 && !in_l(first)) {
+        wran = false; // both arms on ONE outside target: degenerate
         break;
+      }
+      for (ulen k = 0; k < row.size(); ++k) {
+        const uintlen_t s = row[k];
+        if (s == opt_ns::none_v || s >= nb || in_l(s))
+          continue;
+        const uintlen_t edge = row_begin + k; // the flat slot id
+        if (edge == skip_edge)
+          continue;
+        want.emplace_back(edge, s);
+        if (s == f0 || s == f1) {
+          wran = false; // the forbidden target: discard the walk
+          break;
+        }
       }
     }
   }
@@ -2097,8 +2128,8 @@ static void fz_exits(std::mt19937_64 &rng, KzRec &R) {
   if (wran) {
     R.ok(ex.size() == want.size(), "exits: inventory size");
     for (size_t i = 0; i < ex.size() && i < want.size(); ++i)
-      R.ok(ex[i].from == want[i].from && ex[i].to == want[i].to,
-           "exits: (from, to) in slot order");
+      R.ok(ex[i].first == want[i].first && ex[i].second == want[i].second,
+           "exits: (edge, to) in slot order");
   }
 }
 
@@ -2861,13 +2892,14 @@ static void fz_ipa(std::mt19937_64 &rng, KzRec &R) {
 
 static void fz_equi(std::mt19937_64 &rng, KzRec &R) {
   const ulen n = 1 + kz_pick(rng, 8);
-  std::vector<std::vector<uint64_t>> keys(n);
+  // the canon re-face: SERIAL keys (one uint64 per node) grouped by
+  // the stable sort -- the retired pairwise engine compared key
+  // VECTORS; the new contract is scalar keys, rep-of-first-equal
+  std::vector<uint64_t> keys(n);
   std::vector<char> cand(n, 0);
   std::vector<uintlen_t> rep(n, 0);
   for (ulen f = 0; f < n; ++f) {
-    const int k = int(kz_pick(rng, 3));
-    for (int j = 0; j < k; ++j)
-      keys[f].push_back(rng() % 4); // small key space: collisions abound
+    keys[f] = rng() % 4; // small key space: collisions abound
     cand[f] = kz_chance(rng, 70) ? 1 : 0;
     rep[f] = kz_pick(rng, f + 1); // a prior partition (any function)
   }
@@ -2892,7 +2924,7 @@ static void fz_equi(std::mt19937_64 &rng, KzRec &R) {
     }
     want = nrep;
   }
-  const bool got = opt_ns::refine_by_keys(keys.data(), cand, rep);
+  const bool got = opt_ns::refine_by_keys<V>(keys, cand, rep);
   R.ok(got == wch, "equi: changed flag matches");
   R.ok(rep == want, "equi: rep-of-first-equal matches the reference");
 }

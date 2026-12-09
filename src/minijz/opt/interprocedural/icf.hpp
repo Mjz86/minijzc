@@ -134,6 +134,45 @@ constexpr void icf_serialize(const Fn &G, uint32_t self, CM &&cm,
 // against the previous map. The seeding, the serialization policy
 // (what "identical" means) and the round cap stay here.
 
+
+// The kernel's canon face (opt_ns::refine_by_keys) takes SCALAR keys;
+// these signatures are variable-length vectors, and hashing them to
+// one uint64 could collide two different signatures into one fold --
+// an unsound merge. The grouping stays EXACT here: one stable sort of
+// the candidates by (key vector, id), every equal-key run's lowest id
+// the class head -- rep-of-first-equal, the same contract the kernel's
+// sort face gives its scalar keys.
+static bool icf_refine(const std::vector<std::vector<uint64_t>> &keys,
+                        const std::vector<char> &cand,
+                        std::vector<uintlen_t> &rep) {
+  const uint32_t n = uint32_t(rep.size());
+  std::vector<uintlen_t> by_key{}; // the candidates, id-ascending
+  for (uint32_t f = 0; f < n; ++f)
+    if (cand[f])
+      by_key.push_back(f);
+  std::stable_sort(by_key.begin(), by_key.end(),
+                   [&](uintlen_t a, uintlen_t b) noexcept {
+                     return keys[a] < keys[b]; // whole-signature compare
+                   });
+  std::vector<uintlen_t> nrep(n);
+  for (uint32_t f = 0; f < n; ++f)
+    nrep[f] = f;
+  for (size_t i = 0; i < by_key.size();) {
+    size_t j = i;
+    while (j + 1 < by_key.size() && keys[by_key[j + 1]] == keys[by_key[i]])
+      ++j;
+    const uintlen_t head = by_key[i]; // the run's lowest id
+    for (size_t k = i; k <= j; ++k)
+      nrep[by_key[k]] = head;
+    i = j + 1;
+  }
+  bool changed = false;
+  for (uint32_t f = 0; f < n; ++f)
+    changed |= (nrep[f] != rep[f]);
+  rep = std::move(nrep);
+  return changed;
+}
+
 constexpr bool opt_icf(std::vector<Fn> &fns, std::vector<OptStats> &ostats) {
   const uint32_t n = (uint32_t)fns.size();
   if (n < 2 || ostats.size() < n)
@@ -161,7 +200,7 @@ constexpr bool opt_icf(std::vector<Fn> &fns, std::vector<OptStats> &ostats) {
     for (uint32_t f = 0; f < n; ++f)
       icf_serialize(
           fns[f], f, [](uint32_t) { return ICF_WILD; }, keys[f]);
-    (void)opt_ns::refine_by_keys(keys.data(), cand, rep);
+    icf_refine(keys, cand, rep);
   }
   // ---- refinement: concrete representatives, split on divergence ---------
   for (int round = 0; round < 8; ++round) {
@@ -177,7 +216,7 @@ constexpr bool opt_icf(std::vector<Fn> &fns, std::vector<OptStats> &ostats) {
             return (uint64_t)rep[c]; // callee -> its class representative
           },
           keys[f]);
-    bool changed = opt_ns::refine_by_keys(keys.data(), cand, rep);
+    bool changed = icf_refine(keys, cand, rep);
     if (!changed)
       break; // verified fixpoint
     if (round == 7)

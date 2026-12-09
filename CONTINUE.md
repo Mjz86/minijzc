@@ -1,17 +1,19 @@
 # CONTINUE — next steps after checkpoint 45 (the C backend's
-# structure analysis: while/do-while/for(;;)/if-else + the flat fallback)
+# structure analysis + the author's mid-session landings)
 
 Read SUMMARY.md (same zip root) first. The repos at session close:
 
-* minijzc/main at this session's commit, one past origin/main @
-  17a42af, unpushed (no credentials — the zip's .git carries it).
-* The VENDORED String clone at mjz_lib is origin/fix @ 53fd856
-  (the author's re-land base — the API the current upstream
-  compiles against). Do NOT point it at the local String tip
-  (5c71cc9): the canon fixes retire opt_ns::collect_exit_edges and
-  fuzz_kernels.hpp still uses it — the build breaks.
-* String/fix at 5c71cc9 locally (seven past origin/fix), untouched
-  this session (the ask was minijzc only).
+* minijzc/main at this session's commit, two past origin/main @
+  87d29e5 (the author's task-spec + the real sample landed mid-
+  session; the step-loop round consumed both), unpushed (no
+  credentials — the zip's .git carries it).
+* The VENDORED String clone at mjz_lib is the LATEST fix branch,
+  origin/fix @ 33a7e42 (per the author's instruction in bcf2e4f).
+  All the canon re-face consumers in minijzc are ported (see
+  SUMMARY.md 5); a fresh clone must be at least 33a7e42.
+* String/fix: origin @ 33a7e42 now (the author re-landed the ALGO
+  corrections his way); the local String clone at /home/z/my-project/
+  String is STALE (still 5c71cc9) — fetch before any String work.
 
 ## The standing protocol
 
@@ -60,6 +62,14 @@ Read SUMMARY.md (same zip root) first. The repos at session close:
   BUILD failure now (the differential gate's behavior).
 
 ## The open threads
+
+* The structured output leaves an ORPHAN LABEL now and then: the
+  backward-edge label prepass is conservative (it labels every
+  backward-in-layout target, not only the ones the walk actually
+  gotos) — harmless dead labels; tighten if it bothers.
+* The aa13_cipher sample structures EXACTLY like the Ghidra
+  reference now — use it as the regression eyeball for any
+  structurer change.
 
 * The tce dispatch chains' shared tails still goto into other
   constructs' braces (correct, reads rough) — a follow-up could

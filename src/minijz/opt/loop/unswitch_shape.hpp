@@ -92,17 +92,27 @@ constexpr bool exit_inventory(const Fn &fn, const std::vector<char> &inL,
     if (fn.succ1(b) != NONE)
       rows[b].push_back(fn.succ1(b));
   }
-  std::vector<opt_ns::exit_edge_t> out{};
-  if (!opt_ns::collect_exit_edges(
-          rows, inL, (primary == NONE) ? opt_ns::none_v : (uintlen_t)primary,
-          (X == NONE) ? opt_ns::none_v : (uintlen_t)X,
-          (pre == NONE) ? opt_ns::none_v : (uintlen_t)pre,
-          (h == NONE) ? opt_ns::none_v : (uintlen_t)h, out))
-    return false;
-  exits.reserve(exits.size() + out.size());
-  for (const opt_ns::exit_edge_t &e : out)
-    exits.push_back({(uint32_t)e.from, (uint32_t)e.to});
-  return true;
+  const auto g = gns::make_basic_forest<V>(rows);
+  // the primary exit's own arc id (the degeneracy guard rejects a
+  // second primary->X slot, so the pair and the id are the same skip)
+  uintlen_t skip_edge = opt_ns::none_v;
+  if (primary != NONE && X != NONE) {
+    ulen at = 0;
+    for (ulen e : g.index_range()[primary]) {
+      if (rows[primary][at] == (uintlen_t)X) {
+        skip_edge = e;
+        break;
+      }
+      ++at;
+    }
+  }
+  const bool ran = opt_ns::for_each_exit_edge(
+      g, inL, skip_edge, (pre == NONE) ? opt_ns::none_v : (uintlen_t)pre,
+      (h == NONE) ? opt_ns::none_v : (uintlen_t)h,
+      [&](uintlen_t from, uintlen_t, uintlen_t to) noexcept {
+        exits.push_back({(uint32_t)from, (uint32_t)to});
+      });
+  return ran;
 }
 
 // ---- the compound (short-circuit) condition shape --------------------------

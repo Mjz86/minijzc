@@ -2336,28 +2336,42 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
        "loop shape: two in-preds is not single-latch");
   }
 
-  // 18b. the exit-edge inventory
+  // 18b. the exit-edge inventory (the canon CSR edge-id face: an exit
+  // IS its flat edge id -- rows [A,B,A] answer two distinct slots)
   {
     // blocks 0,1,2 in-loop; 3,4 outside; b1 exits to 3 and 4
     std::vector<char> inL{1, 1, 1, 0, 0};
     std::vector<std::vector<uintlen_t>> succs{{1}, {3, 4}, {0}, {}, {}};
-    std::vector<opt_ns::exit_edge_t> ex{};
-    UT(opt_ns::collect_exit_edges(succs, inL, none_v, none_v, none_v, none_v,
-                                  ex),
+    const auto g = gns::make_basic_forest<V>(succs);
+    std::vector<std::pair<uintlen_t, uintlen_t>> ex{};
+    UT(opt_ns::for_each_exit_edge(
+           g, inL, none_v, none_v, none_v,
+           [&](uintlen_t, uintlen_t, uintlen_t) noexcept {}),
        "exits: collected");
-    UT(ex.size() == 2 && ex[0].from == 1 && ex[0].to == 3 && ex[1].to == 4,
+    opt_ns::for_each_exit_edge(
+        g, inL, none_v, none_v, none_v,
+        [&](uintlen_t, uintlen_t, uintlen_t to) noexcept {
+          ex.emplace_back(0, to);
+        });
+    UT(ex.size() == 2 && ex[0].second == 3 && ex[1].second == 4,
        "exits: both of b1's out-edges, slot order");
+    // b1's first slot (to 3) is edge id 2 (rows: b0=1 slot, b1=2,3)
     ex.clear();
-    UT(opt_ns::collect_exit_edges(succs, inL, 1, 3, none_v, none_v, ex) &&
-           ex.size() == 1 && ex[0].from == 1 && ex[0].to == 4,
-       "exits: the primary edge (1,3) is skipped, the other stays");
-    ex.clear();
-    UT(!opt_ns::collect_exit_edges(succs, inL, none_v, none_v, 3, none_v, ex),
+    uintlen_t got1 = 0;
+    UT(opt_ns::for_each_exit_edge(
+           g, inL, 2, none_v, none_v,
+           [&](uintlen_t, uintlen_t, uintlen_t to) noexcept {
+             ++got1;
+           }) && got1 == 1,
+       "exits: the primary edge (b1's slot 0) is skipped, the other stays");
+    UT(!opt_ns::for_each_exit_edge(
+           g, inL, none_v, 3, none_v,
+           [&](uintlen_t, uintlen_t, uintlen_t) noexcept {}),
        "exits: an edge targeting the forbidden block bails");
-    ex.clear();
     std::vector<std::vector<uintlen_t>> degen{{1}, {4, 4}, {0}, {}, {}};
-    UT(!opt_ns::collect_exit_edges(degen, inL, none_v, none_v, none_v, none_v,
-                                   ex),
+    UT(!opt_ns::for_each_exit_edge(
+           gns::make_basic_forest<V>(degen), inL, none_v, none_v, none_v,
+           [&](uintlen_t, uintlen_t, uintlen_t) noexcept {}),
        "exits: every arm on one outside target is degenerate");
   }
 
@@ -2586,15 +2600,15 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
        "ipa: forwarding into a NON-candidate is live (it can never die)");
   }
 
-  // 18k. class refinement over serial keys
+  // 18k. class refinement over serial (scalar) keys -- the canon span face
   {
-    std::vector<std::vector<uint64_t>> keys{{1}, {1}, {2}};
+    std::vector<uint64_t> keys{1, 1, 2};
     std::vector<char> cand{1, 1, 1};
     std::vector<uintlen_t> rep{0, 1, 2};
-    bool ch = opt_ns::refine_by_keys(keys.data(), cand, rep);
+    bool ch = opt_ns::refine_by_keys<V>(keys, cand, rep);
     UT(ch && rep[0] == 0 && rep[1] == 0 && rep[2] == 2,
        "equi: equal keys merge into the first candidate's class");
-    UT(!opt_ns::refine_by_keys(keys.data(), cand, rep),
+    UT(!opt_ns::refine_by_keys<V>(keys, cand, rep),
        "equi: the verified fixpoint round changes nothing");
   }
 }

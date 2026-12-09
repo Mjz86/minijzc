@@ -77,19 +77,21 @@ constexpr uint32_t loop_single_exit_target(const Fn &fn, uint32_t nb,
     if (fn.succ1(b) != NONE)
       rows[b].push_back(fn.succ1(b));
   }
-  std::vector<opt_ns::exit_edge_t> ex{};
-  if (!opt_ns::collect_exit_edges(rows, inL, opt_ns::none_v, opt_ns::none_v,
-                                  opt_ns::none_v, opt_ns::none_v, ex))
-    return NONE; // an inner both-arms-out cbr
+  const auto g = gns::make_basic_forest<V>(rows);
   uint32_t X = NONE;
-  for (const opt_ns::exit_edge_t &e : ex) {
-    if (e.from != h)
-      return NONE; // an inner exit edge (a break)
-    if (X == NONE)
-      X = uint32_t(e.to);
-    else if (X != e.to)
-      return NONE; // two different exits
-  }
+  bool bad = false;
+  const bool ran = opt_ns::for_each_exit_edge(
+      g, inL, opt_ns::none_v, opt_ns::none_v, opt_ns::none_v,
+      [&](uintlen_t from, uintlen_t, uintlen_t to) noexcept {
+        if (from != h)
+          bad = true; // an inner exit edge (a break)
+        else if (X == NONE)
+          X = uint32_t(to);
+        else if (X != uint32_t(to))
+          bad = true; // two different exits
+      });
+  if (!ran || bad)
+    return NONE; // an inner both-arms-out cbr / divergent exits
   return X; // NONE when the loop never exits
 }
 
