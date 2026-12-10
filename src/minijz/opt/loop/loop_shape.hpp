@@ -80,14 +80,14 @@ constexpr uint32_t loop_single_exit_target(const Fn &fn, uint32_t nb,
   const auto g = gns::make_basic_forest<V>(rows);
   uint32_t X = NONE;
   bool bad = false;
-  const bool ran = opt_ns::for_each_exit_edge(
+  const bool ran = opt_ns::for_each_exit_edge<V>(
       g, inL, opt_ns::none_v, opt_ns::none_v, opt_ns::none_v,
-      [&](uintlen_t from, uintlen_t, uintlen_t to) noexcept {
-        if (from != h)
+      [&](gns::edge_id_t<V> arc) noexcept {
+        if (arc.from != h)
           bad = true; // an inner exit edge (a break)
         else if (X == NONE)
-          X = uint32_t(to);
-        else if (X != uint32_t(to))
+          X = uint32_t(arc.to);
+        else if (X != uint32_t(arc.to))
           bad = true; // two different exits
       });
   if (!ran || bad)

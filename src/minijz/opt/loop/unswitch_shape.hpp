@@ -106,11 +106,11 @@ constexpr bool exit_inventory(const Fn &fn, const std::vector<char> &inL,
       ++at;
     }
   }
-  const bool ran = opt_ns::for_each_exit_edge(
+  const bool ran = opt_ns::for_each_exit_edge<V>(
       g, inL, skip_edge, (pre == NONE) ? opt_ns::none_v : (uintlen_t)pre,
       (h == NONE) ? opt_ns::none_v : (uintlen_t)h,
-      [&](uintlen_t from, uintlen_t, uintlen_t to) noexcept {
-        exits.push_back({(uint32_t)from, (uint32_t)to});
+      [&](gns::edge_id_t<V> arc) noexcept {
+        exits.push_back({(uint32_t)arc.from, (uint32_t)arc.to});
       });
   return ran;
 }

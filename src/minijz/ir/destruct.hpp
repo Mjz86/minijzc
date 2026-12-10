@@ -101,8 +101,11 @@ constexpr void sequentialize(Fn &fn,
         ++cycles_broken;
         return uintlen_t(new_anon_vreg(fn, cycle_base(cycle_locations)));
       },
-      /*emit_move*/
-      [&](uintlen_t dst, uintlen_t src, uintlen_t pair, uintlen_t) noexcept {
+      /*emit_move : the edge id carries the triple ( index = the pair
+         ordinal , from = src , to = dst ) -- index none_v marks the
+         cycle-break save ( from = the head var , to = the temp ) */
+      [&](gns::edge_id_t<V> arc, uintlen_t) noexcept {
+        const uintlen_t dst = arc.to, src = arc.from, pair = arc.index;
         if (pair == uintlen_t(-1)) { // the cycle-break save: temp <- src
           out.push_back(
               {.k = K::Copy, .dst = (uint32_t)dst, .a = (uint32_t)src});
@@ -162,12 +165,13 @@ constexpr void split_critical_edges(Fn &fn, DestrStats &ds) {
   const auto forest = gns::make_basic_forest<V>(rows);
   gns::calculate_edge_splits<V>(
       forest, has_phi,
-      [&](uintlen_t from, uintlen_t to, uintlen_t edge_i,
-          uintlen_t /*fresh*/) noexcept {
-        plan.push_back(edge_split_rec_t{
-            uint32_t(from), uint32_t(edge_i - row_start[from]), uint32_t(to)});
+      [&](gns::edge_id_t<V> arc, uintlen_t) noexcept {
+        plan.push_back(edge_split_rec_t{uint32_t(arc.from),
+                                        uint32_t(arc.index -
+                                                 row_start[arc.from]),
+                                        uint32_t(arc.to)});
       },
-      [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
+      [](gns::edge_id_t<V>) noexcept {});
   for (const auto &sp : plan) {
     const uint32_t p = sp.pred;
     const uint32_t si = sp.slot;
@@ -384,10 +388,11 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
   //     rebuild 's non-phi copy already retired it )
   gns::destroy_ssa<V>(
       succs_forest, preds_forest, succ_to_pred_edge, phis_forest,
-      /*phi_operand_source_of*/
-      [&](uintlen_t phi_i, uintlen_t, uintlen_t pred_edge) noexcept {
+      /*phi_operand_source_of : the bi edge id carries the pair --
+         pred_index is the flat pred edge the old face passed whole */
+      [&](uintlen_t phi_i, gns::bi_edge_id_t<V> edge) noexcept {
         const uint32_t arg =
-            arg_of(phi_i, uint32_t(preds_forest.edges[pred_edge]));
+            arg_of(phi_i, uint32_t(preds_forest.edges[edge.pred_index]));
         return arg == uint32_t(NONE) ? uintlen_t(uintlen_t(-1))
                                      : uintlen_t(arg);
       },
@@ -396,16 +401,15 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
         return uintlen_t(phis_forest.edges[phi_i]);
       },
       /*critical_edge_callback*/
-      [&](uintlen_t, uintlen_t, uintlen_t from, uintlen_t to) noexcept {
+      [&](gns::bi_edge_id_t<V>) noexcept {
         // post-split invariant : a multi-succ pred never reaches a
         // phi block ( split_critical_edges placed a [br] between )
-        (void)from;
-        (void)to;
       },
-      /*copy_callback*/
-      [&](uintlen_t dst, uintlen_t src, uintlen_t succ_edge,
-          uintlen_t pred_edge, uintlen_t, uintlen_t, uintlen_t phi_i, uintlen_t,
-          uintlen_t) noexcept {
+      /*copy_callback : ( dst , src , the bi edge , phi , var , seq ) --
+         the location pair is the arc 's own , the pred edge rides the
+         bi id */
+      [&](uintlen_t dst, uintlen_t src, gns::bi_edge_id_t<V> edge,
+          uintlen_t, uintlen_t, uintlen_t) noexcept {
         // THE TALLY FACE : the copy event lands at the pred that
         // OWNS pred_edge ( the orchestrator walked FROM -- the pred
         // block ) . THE LOCATION FACE ( the API break 's own ) :
@@ -418,9 +422,8 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
         // is the both-arms-one-target domain , the ckpt-43 record
         // 's hole ( nothing today ) .
         const uint32_t P =
-            uint32_t(preds_forest.edges[pred_edge]); // the SOURCE pred
-        (void)succ_edge;
-        (void)phi_i;
+            uint32_t(preds_forest.edges[edge.pred_index]); // the SOURCE pred
+        (void)0;
         if (succs_forest.index_range()[P].size() != 1)
           return; // not a single-succ pred : no edge copies today
         if (src == uintlen_t(-1)) { // the undef arg : Const 0
@@ -431,8 +434,8 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
         edge_copies[P].push_back(
             {.k = K::Copy, .dst = uint32_t(dst), .a = uint32_t(src)});
       },
-      /*temp_callback*/
-      [&](uintlen_t, uintlen_t, auto &&cycle_locations,
+      /*temp_callback : ( the bi edge , the cycle 's sources , seq )*/
+      [&](gns::bi_edge_id_t<V>, auto &&cycle_locations,
           uintlen_t) noexcept -> uintlen_t {
         // the cycle 's own provenance ( the first location 's base --
         // the naming the old greedy mint 's base_of carried ) . the

@@ -2082,8 +2082,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
           [&](uintlen_t i) noexcept { return pcs[i].first; },
           [&](uintlen_t i) noexcept { return pcs[i].second; },
           [&](auto &&) noexcept { return uintlen_t(100 + temps++); },
-          [&](uintlen_t dst, uintlen_t src, uintlen_t, uintlen_t) noexcept {
-            moves.push_back({dst, src});
+          [&](gns::edge_id_t<V> arc, uintlen_t) noexcept {
+            moves.push_back({arc.to, arc.from});
           });
       return moves;
     };
@@ -2134,11 +2134,11 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
       const auto forest = gns::make_basic_forest<V>(rows);
       return gns::calculate_edge_splits<V>(
           forest, has_phi,
-          [&](uintlen_t from, uintlen_t to, uintlen_t edge_i,
-              uintlen_t fresh) noexcept {
-            splits.push_back(split_rec_t{from, to, edge_i, fresh});
+          [&](gns::edge_id_t<V> arc, uintlen_t fresh) noexcept {
+            splits.push_back(
+                split_rec_t{arc.from, arc.to, arc.index, fresh});
           },
-          [&](uintlen_t, uintlen_t, uintlen_t) noexcept { ++plain_count; });
+          [&](gns::edge_id_t<V>) noexcept { ++plain_count; });
     };
     // 0 fans out to {3, 2}; 3 holds phis -> split edge (0, slot 0)
     std::vector<std::vector<uintlen_t>> rows = {{3, 2}, {}, {}, {}};
@@ -2344,33 +2344,32 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     std::vector<std::vector<uintlen_t>> succs{{1}, {3, 4}, {0}, {}, {}};
     const auto g = gns::make_basic_forest<V>(succs);
     std::vector<std::pair<uintlen_t, uintlen_t>> ex{};
-    UT(opt_ns::for_each_exit_edge(
+    UT(opt_ns::for_each_exit_edge<V>(
            g, inL, none_v, none_v, none_v,
-           [&](uintlen_t, uintlen_t, uintlen_t) noexcept {}),
+           [&](gns::edge_id_t<V>) noexcept {}),
        "exits: collected");
-    opt_ns::for_each_exit_edge(
-        g, inL, none_v, none_v, none_v,
-        [&](uintlen_t, uintlen_t, uintlen_t to) noexcept {
-          ex.emplace_back(0, to);
+    opt_ns::for_each_exit_edge<V>(
+        g, inL, none_v, none_v, none_v, [&](gns::edge_id_t<V> arc) noexcept {
+          ex.emplace_back(0, arc.to);
         });
     UT(ex.size() == 2 && ex[0].second == 3 && ex[1].second == 4,
        "exits: both of b1's out-edges, slot order");
     // b1's first slot (to 3) is edge id 2 (rows: b0=1 slot, b1=2,3)
     ex.clear();
     uintlen_t got1 = 0;
-    UT(opt_ns::for_each_exit_edge(
+    UT(opt_ns::for_each_exit_edge<V>(
            g, inL, 2, none_v, none_v,
-           [&](uintlen_t, uintlen_t, uintlen_t to) noexcept { ++got1; }) &&
+           [&](gns::edge_id_t<V> arc) noexcept { ++got1; }) &&
            got1 == 1,
        "exits: the primary edge (b1's slot 0) is skipped, the other stays");
-    UT(!opt_ns::for_each_exit_edge(
+    UT(!opt_ns::for_each_exit_edge<V>(
            g, inL, none_v, 3, none_v,
-           [&](uintlen_t, uintlen_t, uintlen_t) noexcept {}),
+           [&](gns::edge_id_t<V>) noexcept {}),
        "exits: an edge targeting the forbidden block bails");
     std::vector<std::vector<uintlen_t>> degen{{1}, {4, 4}, {0}, {}, {}};
-    UT(!opt_ns::for_each_exit_edge(
+    UT(!opt_ns::for_each_exit_edge<V>(
            gns::make_basic_forest<V>(degen), inL, none_v, none_v, none_v,
-           [&](uintlen_t, uintlen_t, uintlen_t) noexcept {}),
+           [&](gns::edge_id_t<V>) noexcept {}),
        "exits: every arm on one outside target is degenerate");
   }
 
@@ -2384,27 +2383,30 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     std::vector<char> dead{0, 1, 1, 0, 0, 0, 1};
     std::vector<char> dom0{0, 0, 0, 1, 0, 0, 0}; // U0=3 dominates 3 only
     std::vector<char> dom1{0, 0, 0, 0, 1, 0, 0}; // U1=4 dominates 4 only
-    auto R = opt_ns::calculate_supplier_routes(preds, dead, dom0, dom1, 2);
+    auto R = opt_ns::calculate_supplier_routes<V>(preds, dead, dom0, dom1, 2);
     UT(R.route[1] == opt_ns::route_dead_v && R.route[6] == opt_ns::route_dead_v,
        "route: the dead blocks stay dead");
     UT(R.route[3] == 0 && R.route[4] == 1,
        "route: a block under one source reads it outright");
-    UT(R.route[5] == 2 && R.sites.size() == 1 && R.sites[0].W == 5,
+    UT(R.route[5] == 2 && R.site_block.size() == 1 &&
+           R.site_block[0] == 5,
        "route: the 2-pred re-merge births a phi there");
-    UT(R.sites[0].preds.size() == 2 && R.sites[0].proutes[0] == 0 &&
-           R.sites[0].proutes[1] == 1,
-       "route: the born site records its preds' routes");
+    {
+      const auto row = R.site_proutes.range()[0];
+      UT(row.size() == 2 && uintlen_t(row[0]) == 0 && uintlen_t(row[1]) == 1,
+         "route: the born site records its preds' routes");
+    }
     // the arity bound as a PARAMETER: a 3-pred join of routes {0,0,1}
     // births an N-ary phi under bound 3, is unroutable under bound 2
     std::vector<std::vector<uintlen_t>> preds3{{}, {0}, {0}, {0}, {1, 2, 3}};
     std::vector<char> d3(5, 0);
     std::vector<char> m0{0, 1, 1, 0, 0}; // U0 dominates 1,2
     std::vector<char> m1{0, 0, 0, 1, 0}; // U1 dominates 3
-    auto R3 = opt_ns::calculate_supplier_routes(preds3, d3, m0, m1, 3);
-    UT(R3.route[4] == 2 && R3.sites.size() == 1 &&
-           R3.sites[0].preds.size() == 3,
+    auto R3 = opt_ns::calculate_supplier_routes<V>(preds3, d3, m0, m1, 3);
+    UT(R3.route[4] == 2 && R3.site_block.size() == 1 &&
+           R3.site_proutes.range()[0].size() == 3,
        "route: a 3-pred join with arity bound 3 births an N-ary phi");
-    auto R2 = opt_ns::calculate_supplier_routes(preds3, d3, m0, m1, 2);
+    auto R2 = opt_ns::calculate_supplier_routes<V>(preds3, d3, m0, m1, 2);
     UT(R2.route[4] == opt_ns::route_dead_v,
        "route: the same join under arity bound 2 is unroutable (the IR's "
        "policy, not the kernel's)");
@@ -2412,7 +2414,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     std::vector<std::pair<uintlen_t, uintlen_t>> reads{{2, 7}};
     std::vector<std::vector<char>> need{};
     std::vector<std::vector<uintlen_t>> bvals{};
-    opt_ns::calculate_route_needs(2, 8, R.sites, reads, need, bvals);
+    opt_ns::calculate_route_needs<V>(2, 8, R, reads, need, bvals);
     UT(need[0][7] && need[1][7] && !need[0][0] && bvals[0].size() == 1 &&
            bvals[0][0] == 7,
        "needs: a read through the born site needs both suppliers");
@@ -2465,10 +2467,10 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
          .val = 30}); // b1's entry died with b1's subtree: hits the STORE
     std::vector<char> drop{0, 0, 0};
     auto may_kill = [](uintlen_t eg, uintlen_t, uintlen_t, uintlen_t ekb,
-                       const opt_ns::mem_event_t &ev) {
+                       const opt_ns::mem_event_t &ev) noexcept {
       return eg == ev.group && ev.key_tag != 0 && ekb == ev.key_b;
     };
-    auto hits = opt_ns::run_dom_scoped_table<V>(dom, evs, drop, evs, may_kill);
+    auto hits = opt_ns::run_dom_scoped_table<V>(dom, drop, evs, may_kill);
     UT(hits.size() == 2 && hits[0].found && hits[0].val == 10 &&
            hits[0].from_store,
        "mem: the load forwards the dominating store");
@@ -2493,10 +2495,10 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
                        .val = 30});
     std::vector<char> drop2{0, 0, 1}; // block 2 is a join: table drops
     auto hits2 =
-        opt_ns::run_dom_scoped_table<V>(dom, evs2, drop2, evs2, may_kill);
+        opt_ns::run_dom_scoped_table<V>(dom, drop2, evs2, may_kill);
     UT(!hits2[0].found, "mem: the join drop empties the table before the load");
     auto hits3 =
-        opt_ns::run_dom_scoped_table<V>(dom, evs2, drop, evs2, may_kill);
+        opt_ns::run_dom_scoped_table<V>(dom, drop, evs2, may_kill);
     UT(hits3[0].found && hits3[0].val == 11 && hits3[0].from_store,
        "mem: the second store kills the first (same slot)");
   }
@@ -2582,19 +2584,19 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     std::vector<std::vector<char>> alive{{1, 0}, {0, 1}};
     std::vector<std::vector<std::vector<opt_ns::soft_edge_t>>> softs{
         {{}, {{1, 1}}}, {{}, {}}};
-    opt_ns::calculate_live_params(eligible, softs, alive);
+    opt_ns::calculate_live_params<V>(eligible, softs, alive);
     UT(alive[0][1], "ipa: g0's param 1 is live -- it feeds g1's LIVE param 1");
     std::vector<std::vector<char>> alive2{{1, 0}, {0, 0}};
     std::vector<std::vector<std::vector<opt_ns::soft_edge_t>>> softs2{
         {{}, {{1, 1}}}, {{}, {}}};
-    opt_ns::calculate_live_params(eligible, softs2, alive2);
+    opt_ns::calculate_live_params<V>(eligible, softs2, alive2);
     UT(!alive2[0][1] && !alive2[1][1],
        "ipa: a dead forwarded-to param keeps the forwarder dead");
     std::vector<char> inelig{1, 0};
     std::vector<std::vector<char>> alive3{{1, 0}, {0, 0}};
     std::vector<std::vector<std::vector<opt_ns::soft_edge_t>>> softs3{
         {{}, {{1, 0}}}, {{}, {}}};
-    opt_ns::calculate_live_params(inelig, softs3, alive3);
+    opt_ns::calculate_live_params<V>(inelig, softs3, alive3);
     UT(alive3[0][1],
        "ipa: forwarding into a NON-candidate is live (it can never die)");
   }

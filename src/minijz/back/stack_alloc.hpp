@@ -132,7 +132,7 @@ constexpr void analyze_stack_allocs(Fn &fn) {
       // alias closure: the alloc dst + transitive Copy destinations
       const std::vector<ulen> seeds{ulen(I.dst)};
       const std::vector<char> ali =
-          opt_ns::calculate_copy_closure(copy_src, copy_dst, seeds, nv);
+          opt_ns::calculate_copy_closure<V>(copy_src, copy_dst, seeds, nv);
       // escape scan over the FINAL alias set
       if (opt_ns::scan_position_escapes(operands, safe, ali))
         continue;

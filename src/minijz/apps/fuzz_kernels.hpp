@@ -1515,7 +1515,8 @@ static void fz_pcopy(std::mt19937_64 &rng, KzRec &R) {
       uintlen_t(pcs.size()), [&](uintlen_t i) noexcept { return pcs[i].first; },
       [&](uintlen_t i) noexcept { return pcs[i].second; },
       [&](auto &&) noexcept { return uintlen_t(5000 + ntemp++); },
-      [&](uintlen_t dst, uintlen_t src, uintlen_t, uintlen_t) noexcept {
+      [&](gns::edge_id_t<V> arc, uintlen_t) noexcept {
+        const uintlen_t dst = arc.to, src = arc.from;
         ops.push_back({dst, src});
         if (src == uintlen_t(opt_ns::none_v))
           ++nzero;
@@ -1584,12 +1585,12 @@ static void fz_split(std::mt19937_64 &rng, KzRec &R) {
   const auto forest = gns::make_basic_forest<V>(rows);
   const ulen next = gns::calculate_edge_splits<V>(
       forest, has_phi,
-      [&](ulen from, ulen to, ulen edge_i, ulen fresh) noexcept {
-        plan.push_back(
-            split_rec_t{from, to, edge_i, fresh, edge_i - row_start[from]});
+      [&](gns::edge_id_t<V> arc, ulen fresh) noexcept {
+        plan.push_back(split_rec_t{arc.from, arc.to, arc.index, fresh,
+                                   arc.index - row_start[arc.from]});
       },
-      [&](ulen from, ulen to, ulen edge_i) noexcept {
-        plain.push_back(plain_rec_t{from, to, edge_i});
+      [&](gns::edge_id_t<V> arc) noexcept {
+        plain.push_back(plain_rec_t{arc.from, arc.to, arc.index});
       });
   std::vector<split_rec_t> want{};
   std::vector<plain_rec_t> want_plain{};
@@ -2074,10 +2075,9 @@ static void fz_exits(std::mt19937_64 &rng, KzRec &R) {
       kz_chance(rng, 40) ? kz_pick(rng, nb) : uintlen_t(opt_ns::none_v);
   // the kernel walk: the emitted (edge, to) triples, slot order
   std::vector<std::pair<uintlen_t, uintlen_t>> ex{};
-  const bool ran = opt_ns::for_each_exit_edge(
-      g, inL, skip_edge, f0, f1,
-      [&](uintlen_t, uintlen_t edge, uintlen_t to) noexcept {
-        ex.emplace_back(edge, to);
+  const bool ran = opt_ns::for_each_exit_edge<V>(
+      g, inL, skip_edge, f0, f1, [&](gns::edge_id_t<V> arc) noexcept {
+        ex.emplace_back(arc.index, arc.to);
       });
   // reference: the contract walk over the raw rows (slot order, the
   // same guards -- degeneracy, skip edge, forbidden targets)
@@ -2150,10 +2150,10 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
     dom1[b] = kz_chance(rng, 30) ? 1 : 0; // overlaps are legal input
   }
   const ulen bound = 2 + kz_pick(rng, 3);
-  auto P = opt_ns::calculate_supplier_routes(preds, dead, dom0, dom1, bound);
+  auto P = opt_ns::calculate_supplier_routes<V>(preds, dead, dom0, dom1, bound);
   // the replica (same round structure, independently coded)
   std::vector<ulen> route(nb, opt_ns::route_pending_v);
-  std::vector<opt_ns::route_site_t> sites{};
+  std::vector<std::vector<ulen>> rproutes{};
   std::vector<char> born_here(nb, 0);
   for (ulen b = 0; b < nb; ++b) {
     if (dead[b]) {
@@ -2189,15 +2189,12 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
       route[b] = route[ps[0]];
       return true;
     }
-    opt_ns::route_site_t S{};
-    S.W = b;
-    for (ulen p : ps) {
-      S.preds.push_back(p);
-      S.proutes.push_back(route[p]);
-    }
-    route[b] = opt_ns::route_born_base_v + ulen(sites.size());
+    std::vector<ulen> pr{};
+    for (ulen p : ps)
+      pr.push_back(route[p]);
+    route[b] = opt_ns::route_born_base_v + ulen(rproutes.size());
     born_here[b] = 1; // THIS block minted the site (ids propagate!)
-    sites.push_back(std::move(S));
+    rproutes.push_back(std::move(pr));
     return true;
   };
   for (ulen round = 0; round <= nb; ++round) {
@@ -2210,13 +2207,64 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
   for (ulen b = 0; b < nb; ++b)
     if (route[b] == opt_ns::route_pending_v)
       route[b] = opt_ns::route_dead_v;
-  R.ok(P.route == route, "route: the fixpoint matches its replica");
-  R.ok(P.sites.size() == sites.size(), "route: born-site count matches");
-  for (size_t i = 0; i < P.sites.size(); ++i) {
-    R.ok(P.sites[i].W == sites[i].W && P.sites[i].preds == sites[i].preds &&
-             P.sites[i].proutes == sites[i].proutes,
-         "route: born site (block, preds, proutes) in creation order");
-  }
+  // THE STRUCTURAL TOKENS ( the s74b discipline ) : a route value
+  // alone cannot tell a BORN block ( its own site id ) from an
+  // INHERITED one ( a pred 's born id rides the inherit face ) -- the
+  // two engines may number their sites differently ( the kernel 's
+  // wake order vs this replica 's round order ) . the canonical
+  // identity of a route value is its recursion : dead / src0 / src1 /
+  // the birth 's pred-route tuple , recursively ( the birth DAG IS
+  // the plan ) .
+  const auto got_rows = P.site_proutes.range();
+  std::vector<std::string> tok_got(P.site_block.size());
+  std::vector<bool> done_got(P.site_block.size(), false);
+  const std::function<std::string(ulen)> tok_of_got = [&](ulen v) {
+    if (v == opt_ns::route_dead_v)
+      return std::string{"D"};
+    if (v == 0)
+      return std::string{"0"};
+    if (v == 1)
+      return std::string{"1"};
+    const ulen k = v - opt_ns::route_born_base_v;
+    if (k >= P.site_block.size())
+      return std::string{"?"};
+    if (done_got[k])
+      return tok_got[k];
+    tok_got[k] = "#"; // in progress (the DAG may not recurse, guard)
+    done_got[k] = true;
+    std::string t = "B(";
+    for (const auto &pr : got_rows[k])
+      t += tok_of_got(ulen(pr)) + ",";
+    return tok_got[k] = t + ")";
+  };
+  std::vector<std::string> tok_rep(rproutes.size());
+  std::vector<bool> done_rep(rproutes.size(), false);
+  const std::function<std::string(ulen)> tok_of_rep = [&](ulen v) {
+    if (v == opt_ns::route_dead_v)
+      return std::string{"D"};
+    if (v == 0)
+      return std::string{"0"};
+    if (v == 1)
+      return std::string{"1"};
+    const ulen k = v - opt_ns::route_born_base_v;
+    if (k >= rproutes.size())
+      return std::string{"?"};
+    if (done_rep[k])
+      return tok_rep[k];
+    tok_rep[k] = "#";
+    done_rep[k] = true;
+    std::string t = "B(";
+    for (const auto &pr : rproutes[k])
+      t += tok_of_rep(ulen(pr)) + ",";
+    return tok_rep[k] = t + ")";
+  };
+  bool struct_ok = true;
+  for (ulen b = 0; b < nb && b < P.route.size() && b < route.size(); ++b)
+    struct_ok &= tok_of_got(P.route[b]) == tok_of_rep(route[b]);
+  R.ok(struct_ok, "route: the routing structure matches its replica");
+  R.ok(P.site_block.size() == rproutes.size(),
+       "route: born-site count matches");
+  R.ok(P.route.size() == nb, "route: the plan covers every block");
   // contracts: dead stays dead, single-source masks read outright, born
   // sites sit under the arity bound with distinct incoming routes, and
   // proutes are the FINAL routes of their preds
@@ -2235,21 +2283,25 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
       // a born id names the block that MINTED it; dominated blocks
       // INHERIT the id (the single-pred / all-same copy), so W==b is
       // only claimed where the replica itself minted the site
-      R.ok(k < P.sites.size(), "route: born ids index the site table");
+      R.ok(k < P.site_block.size(), "route: born ids index the site table");
       if (born_here[b])
-        R.ok(k < P.sites.size() && P.sites[k].W == b,
+        R.ok(k < P.site_block.size() && P.site_block[k] == b,
              "route: a born route names its own block");
-      if (k < P.sites.size()) {
-        R.ok(P.sites[k].preds.size() <= bound,
+      if (k < P.site_block.size()) {
+        const ulen Wb = P.site_block[k];
+        R.ok(preds[Wb].size() <= bound,
              "route: born phis respect the arity bound");
+        const auto &row = got_rows[k];
         bool distinct = false;
-        for (ulen x : P.sites[k].proutes)
-          for (ulen y : P.sites[k].proutes)
-            distinct |= (x != y);
+        for (const auto &x : row)
+          for (const auto &y : row)
+            distinct |= (ulen(x) != ulen(y));
         R.ok(distinct, "route: born phis merge distinct incoming routes");
-        for (size_t j = 0; j < P.sites[k].preds.size(); ++j) {
-          const ulen p = P.sites[k].preds[j];
-          R.ok(p < nb && P.sites[k].proutes[j] == P.route[p],
+        R.ok(row.size() == preds[Wb].size(),
+             "route: the proute row mirrors the input pred row");
+        for (size_t j = 0; j < preds[Wb].size() && j < row.size(); ++j) {
+          const ulen p = preds[Wb][j];
+          R.ok(p < nb && ulen(row[j]) == P.route[p],
                "route: proutes are the preds' final routes");
         }
       }
@@ -2269,33 +2321,39 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
 // ---------------------------------------------------------------------------
 static void fz_needs(std::mt19937_64 &rng, KzRec &R) {
   const ulen nsite = kz_pick(rng, 6), nb = 1 + kz_pick(rng, 6);
-  std::vector<opt_ns::route_site_t> sites(nsite);
+  // the plan 's flat pair replaces the old site vector : site_block
+  // holds the W of each site , site_proutes holds every proute row
+  // ( the kernel never reads the pred list -- it rides the closure
+  // alone ) .
+  opt_ns::route_plan_t<V> plan{};
+  plan.site_block.resize(nsite);
+  std::vector<std::vector<ulen>> proutes(nsite);
   for (ulen k = 0; k < nsite; ++k) {
-    sites[k].W = kz_pick(rng, nb);
+    plan.site_block[k] = kz_pick(rng, nb);
     const int deg = int(kz_pick(rng, 4));
     for (int j = 0; j < deg; ++j) {
-      sites[k].preds.push_back(kz_pick(rng, nb));
       const int r = int(kz_pick(rng, 100));
       if (r < 40)
-        sites[k].proutes.push_back(kz_pick(rng, 2)); // a source
+        proutes[k].push_back(kz_pick(rng, 2)); // a source
       else if (r < 85 && k > 0)
         // an EARLIER born site (the DAG discipline; k == 0 has none)
-        sites[k].proutes.push_back(opt_ns::route_born_base_v + kz_pick(rng, k));
+        proutes[k].push_back(opt_ns::route_born_base_v + kz_pick(rng, k));
       else if (r < 92)
         // out-of-range site id: the DFS bails on it harmlessly
-        sites[k].proutes.push_back(opt_ns::route_born_base_v + nsite +
-                                   kz_pick(rng, 3));
+        proutes[k].push_back(opt_ns::route_born_base_v + nsite +
+                            kz_pick(rng, 3));
       else
         // SENTINEL junk (none_v / pending_v): also bails harmlessly.
         // NOT small in-range ids -- 2/3 would name sites 0/1, and a
         // proute of site 0/1 naming site 0/1 breaks the DAG discipline
         // the kernel documents as its termination contract (found the
         // hard way: seed 26's self-cycle ran the DFS out of memory)
-        sites[k].proutes.push_back(kz_chance(rng, 50)
-                                       ? uintlen_t(opt_ns::none_v)
-                                       : uintlen_t(opt_ns::route_pending_v));
+        proutes[k].push_back(kz_chance(rng, 50)
+                                 ? uintlen_t(opt_ns::none_v)
+                                 : uintlen_t(opt_ns::route_pending_v));
     }
   }
+  plan.site_proutes = gns::make_basic_forest<V>(proutes);
   std::vector<std::pair<uintlen_t, uintlen_t>> reads{};
   const int rk = int(kz_pick(rng, 5));
   for (int j = 0; j < rk; ++j) {
@@ -2311,10 +2369,11 @@ static void fz_needs(std::mt19937_64 &rng, KzRec &R) {
   }
   std::vector<std::vector<char>> need{};
   std::vector<std::vector<ulen>> bvals{};
-  opt_ns::calculate_route_needs(2, 8, sites, reads, need, bvals);
-  // the replica: the same stack DFS, independently coded
+  opt_ns::calculate_route_needs<V>(2, 8, plan, reads, need, bvals);
+  // the replica: the same stack DFS, independently coded ( over the
+  // same flat rows the plan carries )
   std::vector<std::vector<char>> wneed(2, std::vector<char>(8, 0));
-  std::vector<std::vector<ulen>> wbvals(sites.size());
+  std::vector<std::vector<ulen>> wbvals(nsite);
   for (const auto &rd : reads) {
     std::vector<ulen> st{rd.first};
     while (!st.empty()) {
@@ -2325,14 +2384,14 @@ static void fz_needs(std::mt19937_64 &rng, KzRec &R) {
         continue;
       }
       const ulen k = x - opt_ns::route_born_base_v;
-      if (k >= sites.size())
+      if (k >= nsite)
         continue;
       bool have = false;
       for (ulen v : wbvals[k])
         have |= (v == rd.second);
       if (!have)
         wbvals[k].push_back(rd.second);
-      for (ulen pr : sites[k].proutes)
+      for (ulen pr : proutes[k])
         st.push_back(pr);
     }
   }
@@ -2455,7 +2514,7 @@ static void fz_mem(std::mt19937_64 &rng, KzRec &R) {
   // three may-kill policies, all exercised per seed
   const int pol = int(kz_pick(rng, 3));
   auto may_kill = [&](uintlen_t eg, uintlen_t et, uintlen_t eka, uintlen_t ekb,
-                      const opt_ns::mem_event_t &ev) {
+                      const opt_ns::mem_event_t &ev) noexcept {
     if (pol == 0)
       return eg == ev.group && et == ev.key_tag &&
              (ev.key_tag ? ekb == ev.key_b : eka == ev.key_a);
@@ -2463,7 +2522,7 @@ static void fz_mem(std::mt19937_64 &rng, KzRec &R) {
       return eg == ev.group; // a whole-group clobber
     return false;            // never kills
   };
-  auto hits = opt_ns::run_dom_scoped_table<V>(domf, evs, drop, evs, may_kill);
+  auto hits = opt_ns::run_dom_scoped_table<V>(domf, drop, evs, may_kill);
   // THE REFERENCE -- an independent restatement of the kernel's LIVE
   // TABLE semantics (the dom-path FOLD was wrong here, found by this
   // very fuzzer): one table shared across the whole dominator-tree
@@ -2884,7 +2943,7 @@ static void fz_ipa(std::mt19937_64 &rng, KzRec &R) {
       }
     }
   }
-  opt_ns::calculate_live_params(elig, softs, alive);
+  opt_ns::calculate_live_params<V>(elig, softs, alive);
   R.ok(alive == want, "ipa: the liveness fixpoint matches its replica");
 }
 
@@ -3190,7 +3249,7 @@ static void fz_escape(std::mt19937_64 &rng, KzRec &R) {
       seeds.push_back(kz_chance(rng, 90) ? kz_pick(rng, nv)
                                          : uintlen_t(opt_ns::none_v));
   }
-  const auto ali = opt_ns::calculate_copy_closure(csrc, cdst, seeds, nv);
+  const auto ali = opt_ns::calculate_copy_closure<V>(csrc, cdst, seeds, nv);
   // reference: BFS over the explicit copy adjacency, from the seeds
   std::vector<std::vector<ulen>> adj(nv);
   for (ulen i = 0; i < nc; ++i)

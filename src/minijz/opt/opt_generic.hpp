@@ -171,8 +171,8 @@ MJZ_CX_FN std::vector<char> calculate_reachable_mask(const auto &succs_rows,
   // along ; this caller ignores it ( the mask reads the levels only )
   std::ignore = gns::calculate_breadth_first_levels_no_parent<V>(
       level, order, forest, entries, [](uintlen_t, uintlen_t) noexcept {},
-      [](uintlen_t, uintlen_t, uintlen_t) noexcept {},
-      [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
+      [](gns::edge_id_t<V>) noexcept {},
+      [](gns::edge_id_t<V>) noexcept {});
   for (uintlen_t b = 0; b < nb; ++b)
     reach[b] = char(!!level[b]);
   return reach;

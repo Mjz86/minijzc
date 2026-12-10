@@ -217,7 +217,10 @@ struct TdCtx {
   // the supplier fixpoint as pure CFG math, max_join_arity = 2 this
   // IR's phi arity; an N-ary IR would pass its own bound)
   std::vector<uintlen_t> route{}; // block -> where it reads T-defs from
-  std::vector<opt_ns::route_site_t> bsites{}; // the born-phi sites
+  // the born sites live in the plan 's flat pair ( site_block +
+  // site_proutes , one CSR for every site 's pred routes ) ; a site '
+  // s own pred list is the input row of its block , verbatim
+  opt_ns::route_plan_t<V> rplan{}; // the born-phi sites
   std::vector<char> isdef{};                  // vreg -> defined by T
   std::vector<std::vector<char>> need{};      // [source][defv] read via U's phi
   std::vector<std::vector<uintlen_t>> bvals{}; // per site: defv idxs
@@ -391,10 +394,8 @@ constexpr void td_route_seed(const An &A, TdCtx &X) {
     dom0[b] = (X.U0 != NONE) && A.dominates(X.U0, b);
     dom1[b] = (X.U1 != NONE) && A.dominates(X.U1, b);
   }
-  const opt_ns::route_plan_t plan =
-      opt_ns::calculate_supplier_routes(X.fn.preds, dead, dom0, dom1, 2);
-  X.route = std::move(plan.route);
-  X.bsites = std::move(plan.sites);
+  X.rplan = opt_ns::calculate_supplier_routes<V>(X.fn.preds, dead, dom0, dom1, 2);
+  X.route = X.rplan.route;
 }
 
 // ---- uses: the outside-use scan (the reads feed the kernel's
@@ -446,8 +447,8 @@ constexpr bool td_outside_uses_ok(const Fn &fn, TdCtx &X) {
     return false;
   // the kernel: need[source][defv] + bvals[site] in first-appearance
   // order (the born-phi emission order the commit keys on)
-  opt_ns::calculate_route_needs(2, (uintlen_t)X.defv.size(), X.bsites, reads,
-                                X.need, X.bvals);
+  opt_ns::calculate_route_needs<V>(2, (uintlen_t)X.defv.size(), X.rplan,
+                                   reads, X.need, X.bvals);
   return true;
 }
 
@@ -522,9 +523,14 @@ constexpr void td_emit_uphis(Fn &fn, TdCtx &X) {
 // born phis at the re-merge sites (site order = creation order, so a
 // site's args only reference EARLIER sites' phis and the uphis)
 constexpr void td_emit_bphis(Fn &fn, TdCtx &X) {
-  X.bphi.assign(X.bsites.size(), {});
-  for (size_t k = 0; k < X.bsites.size(); ++k) {
-    const opt_ns::route_site_t &S = X.bsites[k];
+  X.bphi.assign(X.rplan.site_block.size(), {});
+  const auto proute_rows = X.rplan.site_proutes.range();
+  for (size_t k = 0; k < X.rplan.site_block.size(); ++k) {
+    // the born site 's own row : its block 's pred list ( the input
+    // row , verbatim ) + the plan 's snapshot of their routes
+    const uint32_t W = uint32_t(X.rplan.site_block[k]);
+    const auto &proutes = proute_rows[k];
+    const auto &preds = X.fn.preds[W];
     std::vector<Instr> phis{};
     X.bphi[k].assign(X.defv.size(), NONE);
     for (uint32_t di : X.bvals[k]) {
@@ -532,14 +538,14 @@ constexpr void td_emit_bphis(Fn &fn, TdCtx &X) {
       X.bphi[k][di] = d;
       phis.push_back({.k = K::Phi,
                       .dst = d,
-                      .a = td_arg_of(X, S.proutes[0], di),
-                      .b2 = td_arg_of(X, S.proutes[1], di),
-                      .t = uint32_t(S.preds[0]),
-                      .f = uint32_t(S.preds[1]),
+                      .a = td_arg_of(X, uintlen_t(proutes[0]), di),
+                      .b2 = td_arg_of(X, uintlen_t(proutes[1]), di),
+                      .t = uint32_t(preds[0]),
+                      .f = uint32_t(preds[1]),
                       .c = (int64_t)fn.base_of(X.defv[di])});
     }
     if (!phis.empty()) // prepend (W may keep phis of its own below)
-      td_prepend_phis(fn, S.W, phis);
+      td_prepend_phis(fn, W, phis);
   }
 }
 

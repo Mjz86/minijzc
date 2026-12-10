@@ -151,7 +151,7 @@ constexpr bool opt_ldelim(Fn &fn, const An &A, OptStats &os) {
   // (they may name the stored slot); a vreg-indexed store may equal
   // any key's value, so it kills the allocation's every entry
   auto may_kill = [](uintlen_t eg, uintlen_t etag, uintlen_t, uintlen_t ekb,
-                     const opt_ns::mem_event_t &ev) {
+                     const opt_ns::mem_event_t &ev) noexcept {
     if (eg != ev.group)
       return false;
     if (ev.key_tag == 0)
@@ -161,7 +161,7 @@ constexpr bool opt_ldelim(Fn &fn, const An &A, OptStats &os) {
     return ekb == ev.key_b;
   };
   const std::vector<opt_ns::mem_hit_t> hits =
-      opt_ns::run_dom_scoped_table<V>(A.dom_tree, evs, drop_at, evs, may_kill);
+      opt_ns::run_dom_scoped_table<V>(A.dom_tree, drop_at, evs, may_kill);
   // ---- the replay: forward every hit load to the remembered value
   // (its nt guard dropped -- the dominating store trapped first if it
   // was out of bounds), then let tier-0 copyprop/dce finish. The

@@ -132,7 +132,7 @@ constexpr bool opt_deadargs(std::vector<Fn> &fns,
   // calculate_live_params): alive propagates through forwarded
   // arguments; alive only grows, so the fixpoint is the least one --
   // exactly the observable parameters
-  opt_ns::calculate_live_params(eligible, softs, alive);
+  opt_ns::calculate_live_params<V>(eligible, softs, alive);
   // dead[g][p]
   std::vector<std::vector<char>> dead(n);
   bool any = false;
