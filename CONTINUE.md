@@ -126,3 +126,23 @@ a label a routed goto needed. The round:
   collision path, the census family's site-stream oracle at larger
   shapes), the author's next re-take, the both-arms-one-target cbr
   domain, seed 153's pre-existing /0-trap miss.
+* THE TERMINAL-ARM-BEHIND-THE-JOIN-BAIL gap (the theory round's
+  verified find): try_if's terminal-arm ladder (~line 964) sits
+  BEHIND the `j == NONE` bail (~line 856) -- a branch whose arms
+  BOTH return (the taildup'd guard shape, fz3's L73 / the sc7
+  repro `if (0 > w) { w = w + 3 }` + a small tail) can never take
+  the terminal then-only form even when it exists, because pdom
+  is NONE (nothing post-dominates a both-arms-return branch) and
+  the bail fires first. `if (r1 >= 0) goto L6;` could be
+  `if (r1 < 0) { ... }`. The fix: run the terminal-arm checks
+  BEFORE the join requirement (the form needs no join at all --
+  that's its point). The verified anatomy alongside it: the &&
+  lowering is a double test with a shared false-merge (left-test
+  b0 / right-test b1 -> merge b3 -> join b4) -- try_if(b0)
+  refuses on arm OVERLAP (the true-arm flood runs through the
+  merge), the right-test's false edge b1->b3 is a genuine step-4
+  cross edge, and with the result dead the merge is phi-DCE'd
+  empty (the bare labeled block). A structured-condition recovery
+  pass (re-synthesize `if (A && B)` from the two-guard pattern,
+  the No-More-Gotos lineage) is the textbook answer if fewer
+  corpus gotos are ever wanted.
