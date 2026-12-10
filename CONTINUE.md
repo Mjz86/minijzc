@@ -3,21 +3,23 @@
 
 Read SUMMARY.md (same zip root) first. The repos at session close:
 
-* minijzc/main at this session's commit (029086b), one past
-  origin/main @ c9fdfdd, unpushed (no credentials — the zip's
-  .git carries it). The 883c987 graph-lib integration round:
-  the consumer ports the new edge-id/callback faces demand
-  (destruct's resolver/split/destroy callbacks, the route plan's
-  flat born-site pair + the token-based route fuzz replica,
-  run_dom_scoped_table's sites-free face, version_v templates,
-  the BFS/DFS dummy callbacks, unit_tests' eight sites).
+* minijzc/main at 7f42bec (the canonicalization round's consumer
+  ports) — origin/main caught up to it (pushed by the author's
+  side), and THIS round adds the AES-round vendor-sync commit
+  on top. No consumer-code changes this round: the AES-256 pair
+  (opt/aes.hpp) is lib-standalone (its own OpenSSL-linked test
+  TU on the String side, never in the battery), the rest of the
+  vendor delta is the String test tree ( the fuzz corpus edits +
+  the four docs ) .
 * The VENDORED String clone at mjz_lib is the fix branch @
-  3041768 (5 local commits over origin/fix 883c987 — the
-  re-take's build fixes, the + sweep, the s76 fuzz round, the
-  ALGO re-face, the inverse half-port fix the minijzc build
-  SURFACED). All gates green: units 6507/0, selftest 208/0,
-  fuzz windows 0 mismatches, kernels 25000 clean, the strong
-  native window (601+100 random) 0 failures, stress ALL PASS.
+  03ad85a ( the e22497a absorption + the constexpr AES-256 round
+  : the author 's format-pass re-landing absorbed -X-theirs ,
+  then opt/aes.hpp + graph/test/aes_test.hpp + the docs ) .
+  All gates green on the synced vendor: units 6495/0, selftest
+  208/0, demo OK, --fuzz=100 window 0 failures ( the aes.hpp
+  include chain rides graph_lib.hpp 's alllib_import and
+  compiles clean in the multi-TU build too — the second-
+  instantiation-oracle role holds ) .
 * THE HAND-ROLLED build/Makefile is a local artifact (gitignored
   like the author's): -j1, -DMJZ_MULTI_CPP, NO HEADER DEPS —
   `make -f build/Makefile touch` after any header edit (the
