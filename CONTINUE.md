@@ -3,17 +3,27 @@
 
 Read SUMMARY.md (same zip root) first. The repos at session close:
 
-* minijzc/main at this session's commit, two past origin/main @
-  87d29e5 (the author's task-spec + the real sample landed mid-
-  session; the step-loop round consumed both), unpushed (no
-  credentials — the zip's .git carries it).
-* The VENDORED String clone at mjz_lib is the LATEST fix branch,
-  origin/fix @ 33a7e42 (per the author's instruction in bcf2e4f).
-  All the canon re-face consumers in minijzc are ported (see
-  SUMMARY.md 5); a fresh clone must be at least 33a7e42.
-* String/fix: origin @ 33a7e42 now (the author re-landed the ALGO
-  corrections his way); the local String clone at /home/z/my-project/
-  String is STALE (still 5c71cc9) — fetch before any String work.
+* minijzc/main at this session's commit (029086b), one past
+  origin/main @ c9fdfdd, unpushed (no credentials — the zip's
+  .git carries it). The 883c987 graph-lib integration round:
+  the consumer ports the new edge-id/callback faces demand
+  (destruct's resolver/split/destroy callbacks, the route plan's
+  flat born-site pair + the token-based route fuzz replica,
+  run_dom_scoped_table's sites-free face, version_v templates,
+  the BFS/DFS dummy callbacks, unit_tests' eight sites).
+* The VENDORED String clone at mjz_lib is the fix branch @
+  3041768 (5 local commits over origin/fix 883c987 — the
+  re-take's build fixes, the + sweep, the s76 fuzz round, the
+  ALGO re-face, the inverse half-port fix the minijzc build
+  SURFACED). All gates green: units 6507/0, selftest 208/0,
+  fuzz windows 0 mismatches, kernels 25000 clean, the strong
+  native window (601+100 random) 0 failures, stress ALL PASS.
+* THE HAND-ROLLED build/Makefile is a local artifact (gitignored
+  like the author's): -j1, -DMJZ_MULTI_CPP, NO HEADER DEPS —
+  `make -f build/Makefile touch` after any header edit (the
+  stale-.o multiple-definition trap bit once). The unit-tests
+  TU compiles HEADER-ONLY (no MJZ_MULTI_CPP — the umbrella
+  defines everything inline, exactly the cmake face).
 
 ## The standing protocol
 
