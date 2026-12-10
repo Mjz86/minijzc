@@ -880,45 +880,80 @@ struct CEmit {
       return 0; // a wrap-around made the guard its own successor
     if (!any_t && !any_e)
       return 0; // both arms jump straight to the join
-    // the dead diamond: both arms are ONE all-dead block whose Br goes
-    // straight to the join (the unrolled-test shape: an ifconv'd branch
-    // whose two arms re-join immediately). Nothing on either path emits
-    // anything and the guard's reads are pure, so the branch is not
-    // code: emit the leading instrs and place the arms by fiat.
-    {
-      auto trivial = [&](const std::vector<char> &m) -> bool {
-        uint32_t cnt = 0, x = NONE;
-        for (uint32_t q = 0; q < nb; ++q)
-          if (m[q]) {
-            ++cnt;
-            x = q;
-          }
-        if (cnt != 1 || x == NONE)
-          return false;
+    // ---- the SILENT-ARM ladder -------------------------------------------
+    // an arm is SILENT when none of its members can emit text: every
+    // body instr is dead/phi/elided/a self-copy and the terminator an
+    // unconditional Br ( the short-circuit merge , the empty body block
+    // , the materialized empty else of a then-only if -- `if (A && B)
+    // {}` leaves all three in the destroyed CFG ). Entering a silent
+    // arm is a fall-through to the join: the arm cannot observably
+    // execute. ( A live Copy never qualifies -- phi resolution copies
+    // ride the arm blocks , and emits_nothing keeps them text . )
+    auto arm_silent = [&](const std::vector<char> &m) -> bool {
+      for (uint32_t x = 0; x < nb; ++x) {
+        if (!m[x])
+          continue;
         if (fn.blocks[x].begin >= fn.blocks[x].end)
-          return false; // no terminator: not the shape
-        for (uint32_t i = fn.blocks[x].begin; i < fn.blocks[x].end; ++i)
+          continue; // placed by fiat: no text ever
+        for (uint32_t i = fn.blocks[x].begin; i + 1 < fn.blocks[x].end; ++i)
           if (!emits_nothing(i))
             return false;
-        const Instr &X = fn.code[fn.blocks[x].end - 1];
-        return X.k == K::Br && X.t == j;
-      };
-      if (trivial(ts) && trivial(es)) {
-        std::vector<char> own(nb, 0);
-        own[b] = 1;
-        for (uint32_t x = 0; x < nb; ++x)
-          if (ts[x] || es[x])
-            own[x] = 1;
-        if (after_of_own(S, b, own, cont) != j)
-          return 0; // the fall-through lands elsewhere: keep the branch
-        done_[b] = 1;
-        for (uint32_t x = 0; x < nb; ++x)
-          if (ts[x] || es[x])
-            done_[x] = 1;
-        emit_body(b, ti);
-        maybe_comment(ti);
-        return 1;
+        if (fn.code[fn.blocks[x].end - 1].k != K::Br)
+          return false; // a live branch shape ( Cbr/Ret/Exit ) stays
       }
+      return true;
+    };
+    // BOTH arms silent: the branch is not code ( the dead diamond 's
+    // general case -- the arms carry no text and route to the join ,
+    // the guard 's reads are pure ) . Emit the guard 's body ( the
+    // condition materialization ) and the labels of the members some
+    // routed edge still enters -- the && left operand 's goto to the
+    // merge , the label that used to squat inside the else 's braces --
+    // and swallow the rest : `if (A && B) {}` becomes the two operand
+    // evaluations plus a bare labeled merge .
+    if (arm_silent(ts) && arm_silent(es)) {
+      std::vector<char> own(nb, 0);
+      own[b] = 1;
+      for (uint32_t x = 0; x < nb; ++x)
+        if (ts[x] || es[x])
+          own[x] = 1;
+      if (after_of_own(S, b, own, cont) != j)
+        return 0; // the fall-through lands elsewhere: keep the branch
+      // kept: the goto-entered members plus wherever a kept Br lands
+      // ( they print after the construct as bare labeled falls ,
+      // routed by emit_plain exactly as they were nested )
+      std::vector<char> keep(nb, 0);
+      for (bool grew = true; grew;) {
+        grew = false;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (own[x] && x != b && !keep[x] && need_lb[x]) {
+            keep[x] = 1;
+            grew = true;
+          }
+        for (uint32_t x = 0; x < nb; ++x)
+          if (own[x] && x != b && keep[x] &&
+              fn.blocks[x].begin < fn.blocks[x].end) {
+            const uint32_t t = fn.code[fn.blocks[x].end - 1].t; // a Br
+            if (t < nb && own[t] && t != b && !keep[t]) {
+              keep[t] = 1;
+              grew = true;
+            }
+          }
+      }
+      emit_label(b);
+      done_[b] = 1;
+      for (uint32_t x = 0; x < nb; ++x)
+        if (own[x] && x != b)
+          done_[x] = 1;
+      emit_body(b, ti);
+      maybe_comment(ti);
+      for (uint32_t q = 0; q < P.order.size(); ++q) {
+        const uint32_t x = P.order[q];
+        if (x < nb && keep[x] && !have_lb[x])
+          if (!emit_plain(x, S, cont, false))
+            return 2; // fatal: the kept labels already began
+      }
+      return 1;
     }
     // the terminal-arm if: one arm never comes back (every path inside
     // it returns or stays -- the tce-dispatch guards: `if (sel) goto
@@ -990,28 +1025,68 @@ struct CEmit {
       if (ts[x] || es[x])
         own[x] = 1;
     const uint32_t after = after_of(S, SP.pos[b], own, cont);
-    // the IMPLICIT-arm continuation gates run BEFORE a single line is
-    // written: a then-only if falls to the join when its condition is
-    // false, and that fall is only valid if the join is exactly the
-    // construct's next text (a bail here must leave nothing behind)
-    auto arm_own = [&](const std::vector<char> &m) {
-      std::vector<char> own2(nb, 0);
-      own2[b] = 1;
+    // one live arm + one SILENT arm: the silent arm's braces drop ( a
+    // then-only if 's materialized empty else , the short-circuit merge
+    // behind a live branch ) -- the arm 's text never existed and its
+    // branch edge is a fall-through to the join
+    const bool drop_ts = any_t && arm_silent(ts);
+    const bool drop_es = any_e && arm_silent(es);
+    // the IMPLICIT/DROPPED-arm continuation gates run BEFORE a single
+    // line is written: a then-only if falls to the join when its
+    // condition is false, and that fall is only valid if the join is
+    // exactly the construct's next text (a bail here must leave
+    // nothing behind)
+    if (drop_ts || drop_es || !any_t || !any_e) {
+      if (after_of_own(S, b, own, cont) != j)
+        return 0;
+    }
+    // swallow the dropped arm now ( the live arm 's fall computation
+    // must not stop inside a swallowed block ) . Kept: the goto-entered
+    // members plus wherever a kept Br lands -- they print after the
+    // construct as bare labeled falls , routed as they were nested .
+    std::vector<char> keep(nb, 0);
+    if (drop_ts || drop_es) {
+      const std::vector<char> &m = drop_ts ? ts : es;
+      for (bool grew = true; grew;) {
+        grew = false;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (m[x] && !keep[x] && need_lb[x]) {
+            keep[x] = 1;
+            grew = true;
+          }
+        for (uint32_t x = 0; x < nb; ++x)
+          if (m[x] && keep[x] && fn.blocks[x].begin < fn.blocks[x].end) {
+            const uint32_t t = fn.code[fn.blocks[x].end - 1].t; // a Br
+            if (t < nb && m[t] && !keep[t]) {
+              keep[t] = 1;
+              grew = true;
+            }
+          }
+      }
       for (uint32_t x = 0; x < nb; ++x)
         if (m[x])
-          own2[x] = 1;
-      return own2;
-    };
-    if (any_t && !any_e && after_of_own(S, b, arm_own(ts), cont) != j)
-      return 0;
-    if (!any_t && any_e && after_of_own(S, b, arm_own(es), cont) != j)
-      return 0;
+          done_[x] = 1;
+    }
     const PosNeg pn = branch_texts(ti);
     emit_label(b);
     done_[b] = 1;
     emit_body(b, ti);
     maybe_comment(ti);
-    if (any_t && any_e) {
+    if (drop_ts) { // the silent then-arm: `if (!COND) { live else }`
+      put("  if " + pn.neg + " {\n");
+      ++ind;
+      if (!walk(es, after, NONE))
+        return 2;
+      --ind;
+      put("  }\n");
+    } else if (drop_es || !any_e) { // `if (COND) { live then }`
+      put("  if " + pn.pos + " {\n");
+      ++ind;
+      if (!walk(ts, after, NONE))
+        return 2;
+      --ind;
+      put("  }\n");
+    } else if (any_t) { // both arms live: the full diamond
       put("  if " + pn.pos + " {\n");
       ++ind;
       if (!walk(ts, after, NONE))
@@ -1023,20 +1098,21 @@ struct CEmit {
         return 2;
       --ind;
       put("  }\n");
-    } else if (any_t) {
-      put("  if " + pn.pos + " {\n");
-      ++ind;
-      if (!walk(ts, after, NONE))
-        return 2;
-      --ind;
-      put("  }\n");
-    } else {
+    } else { // the live else only: `if (!COND) { live else }`
       put("  if " + pn.neg + " {\n");
       ++ind;
       if (!walk(es, after, NONE))
         return 2;
       --ind;
       put("  }\n");
+    }
+    if (drop_ts || drop_es) { // the swallowed arm's kept members
+      for (uint32_t q = 0; q < P.order.size(); ++q) {
+        const uint32_t x = P.order[q];
+        if (x < nb && keep[x] && !have_lb[x])
+          if (!emit_plain(x, S, cont, false))
+            return 2; // fatal: the kept labels already began
+      }
     }
     return 1;
   }
@@ -1274,6 +1350,134 @@ struct CEmit {
   }
 };
 
+// THE LABEL SWEEP -- two unobservable-text peepholes over the finished
+// structured body :
+//   1. a goto whose target label is the very next line ( only
+//      whitespace/comment lines between ) is a fall-through in
+//      disguise -- the back-pushed merges route to joins the walk
+//      emits one step later ( `L3:; goto L4; L4:;` ) ; dropping the
+//      jump can then orphan the label ,
+//   2. a label line no remaining `goto L<id>;` text references is
+//      unobservable C -- the structured walk's backward-edge seeding
+//      is conservative ( it labels every join a layout-backward Br
+//      MIGHT jump to , before knowing the shapes will elide most of
+//      those Br 's as arm fall-throughs ) , so dropped jumps and
+//      elided arms leave label noise .
+// ( the flat path needs neither -- its refd mask mirrors its own
+//   elision rules exactly ) .
+static void sweep_unused_labels(std::string &s, size_t from) {
+  const auto trimmed = [&](size_t ln, size_t e) -> std::string_view {
+    while (ln < e && (s[ln] == ' ' || s[ln] == '\t'))
+      ++ln;
+    while (e > ln && (s[e - 1] == ' ' || s[e - 1] == '\t' ||
+                      s[e - 1] == '\r' || s[e - 1] == '\n'))
+      --e;
+    return std::string_view(s).substr(ln, e - ln);
+  };
+  // the label id a jump line targets , NONE for non-jumps
+  const auto jump_target = [&](std::string_view t) -> uint32_t {
+    size_t g = t.find("goto L");
+    if (g == std::string_view::npos)
+      return NONE;
+    g += 6;
+    uint32_t id = 0;
+    bool any = false;
+    while (g < t.size() && t[g] >= '0' && t[g] <= '9') {
+      id = id * 10 + uint32_t(t[g] - '0');
+      ++g;
+      any = true;
+    }
+    if (!any || g >= t.size() || t[g] != ';')
+      return NONE; // not the line's own terminating jump
+    for (size_t k = g + 1; k < t.size(); ++k)
+      if (t[k] != ' ') // trailing junk: a compound line stays
+        return NONE;
+    return id;
+  };
+  // the id of a bare label line ( `L<digits>:;` ) , NONE otherwise
+  const auto label_id = [&](std::string_view t) -> uint32_t {
+    if (t.size() < 4 || t[0] != 'L')
+      return NONE;
+    size_t q = 1;
+    uint32_t id = 0;
+    while (q < t.size() && t[q] >= '0' && t[q] <= '9') {
+      id = id * 10 + uint32_t(t[q] - '0');
+      ++q;
+    }
+    if (q + 2 != t.size() || t[q] != ':' || t[q + 1] != ';')
+      return NONE;
+    return id;
+  };
+  // line starts : collect once , rebuild twice
+  std::vector<size_t> ls{};
+  for (size_t ln = from; ln <= s.size();) {
+    ls.push_back(ln);
+    size_t e = s.find('\n', ln);
+    if (e == std::string::npos)
+      break;
+    ln = e + 1;
+  }
+  const auto line_end = [&](size_t k) -> size_t {
+    return k + 1 < ls.size() ? ls[k + 1] : s.size();
+  };
+  // phase 1 : drop every jump whose target label is the next line
+  // ( skipping blank/comment lines )
+  std::vector<char> drop(ls.size(), 0);
+  for (size_t k = 0; k + 1 < ls.size(); ++k) {
+    const uint32_t id = jump_target(trimmed(ls[k], line_end(k)));
+    if (id == NONE)
+      continue;
+    for (size_t m = k + 1; m < ls.size(); ++m) {
+      const std::string_view t = trimmed(ls[m], line_end(m));
+      if (t.empty()) {
+        if (m + 1 >= ls.size())
+          break;
+        continue;
+      }
+      if (t.front() == '/' && t.size() > 1 && t[1] == '*') // comment
+        continue;
+      if (label_id(t) == id)
+        drop[k] = 1; // the jump falls through to its own target
+      break;
+    }
+  }
+  // phase 2 : drop every label line nothing jumps to
+  std::vector<uint32_t> refd{};
+  for (size_t k = 0; k < ls.size(); ++k) {
+    if (drop[k])
+      continue;
+    const uint32_t id = jump_target(trimmed(ls[k], line_end(k)));
+    if (id != NONE)
+      refd.push_back(id);
+  }
+  for (size_t k = 0; k < ls.size(); ++k) {
+    if (drop[k])
+      continue;
+    const uint32_t id = label_id(trimmed(ls[k], line_end(k)));
+    if (id == NONE)
+      continue;
+    bool hit = false;
+    for (uint32_t r : refd)
+      if (r == id) {
+        hit = true;
+        break;
+      }
+    if (!hit)
+      drop[k] = 1;
+  }
+  if (std::find(drop.begin(), drop.end(), 1) == drop.end())
+    return; // nothing to do : the common case stays untouched
+  std::string out{};
+  out.reserve(s.size());
+  out.append(s, 0, from); // the signature/banner/declarations stay whole
+  for (size_t k = 0; k < ls.size(); ++k) {
+    if (drop[k])
+      continue;
+    out.append(s, ls[k], line_end(k) - ls[k]);
+  }
+  s = std::move(out);
+}
+
 MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
                                   bool multi_fn, const SrcMap &SM,
                                   std::string_view fname) {
@@ -1338,6 +1542,8 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
     E.saw_exit = false;
     E.ind = 1;
     E.run_flat();
+  } else { // the seeding's unreferenced labels are unobservable: drop them
+    sweep_unused_labels(s, body_start);
   }
   // did the LAST emitted instr end in a Ret? then control can never fall
   // off the end of the function and the safety epilogue is dead text

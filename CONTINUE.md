@@ -71,12 +71,48 @@ Read SUMMARY.md (same zip root) first. The repos at session close:
 * fuzz_run.hpp: the native gate auto-saves .mjz/.flags/.in on a
   BUILD failure now (the differential gate's behavior).
 
+## The silent-arm round (the fz3.c ask: `if (c) {} else { L:; }`)
+
+The author showed a fuzz-emitted main with three noise shapes -- the
+empty else hosting the short-circuit merge's label, then-only ifs
+with `else {}` braces, join labels nothing jumps to. NONE of it was
+structure.hpp (the SESE engine only answers the tables; the shaping
+is emit_c_impl's own ladder). The anatomy: `if (A && B) {}` lowers to
+guard/operand branches + an empty body block + an empty merge; the
+trace layout back-pushes the merges, the walk's backward-edge seeding
+labels their join targets conservatively, and try_if counted REGION
+BLOCKS (non-empty sets) not TEXT -- the empty braces printed to host
+a label a routed goto needed. The round:
+
+* try_if's dead-diamond case generalized to the SILENT-ARM ladder:
+  an arm whose every member's body is dead/phi/elided and whose
+  terminators are all unconditional Br cannot observably execute --
+  its braces drop; BOTH arms silent collapses the whole branch to
+  the guard's body plus bare labeled falls for the members a routed
+  edge still enters (the kept fixpoint: goto-entered members plus
+  wherever a kept Br lands, emitted via emit_plain after the
+  construct). A live Copy never qualifies (phi resolution rides the
+  arms) -- emits_nothing already knew.
+* the unified implicit/dropped-arm gate: after_of_own over the FULL
+  own set must be the join before any text is written (the ckpt-45
+  lesson extended to dropped arms).
+* the LABEL SWEEP (emit_c_fn, structured path only): phase 1 drops a
+  jump whose target label is the next line (the back-pushed merges
+  route to joins the walk emits one step later: `L3:; goto L4;
+  L4:;`), phase 2 drops every label no remaining jump references --
+  THE ORPHAN-LABEL THREAD BELOW IS CLOSED.
+* bugrepro/empty_if.mjz is the repro ( `if (input() && len(t)) {}`
+  etc ); -O1 now emits the two operand evaluations + a bare `L3:;`.
+  Gates: units 6495/0, demo 206/0, selftest 208/0, --fuzz=100,
+  --fuzz=200 --fuzz-cfg=random, parity 149 runs OK (real baseline --
+  TOUCH+REBUILD for it, the stale-minijz trap is the Makefile's no-
+  header-deps lesson), THE STRONG GATE --fuzz=100 --fuzz-from=601
+  --fuzz-native=100 --fuzz-cfg=random: native-checked (C+asm x
+  -O0/-O2): 100, 0 failures. aa13_cipher still exact (0 labels, 0
+  gotos).
+
 ## The open threads
 
-* The structured output leaves an ORPHAN LABEL now and then: the
-  backward-edge label prepass is conservative (it labels every
-  backward-in-layout target, not only the ones the walk actually
-  gotos) — harmless dead labels; tighten if it bothers.
 * The aa13_cipher sample structures EXACTLY like the Ghidra
   reference now — use it as the regression eyeball for any
   structurer change.

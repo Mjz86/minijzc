@@ -988,7 +988,20 @@ extracting them would just move the policy around):
   header or a dead latch, the if-arms bounded by the join and the
   enclosing loop headers, an implicit fall verified to land on the
   join, a terminal arm (the tce dispatch guards) allowed to have no
-  join at all. Break/continue map the loop-exit/restart edges; any
+  join at all. A SILENT arm — every member's body dead/phi/elided and
+  every terminator an unconditional Br (the empty-body block, the
+  short-circuit merge, the materialized empty else of a then-only if:
+  `if (A && B) {}` leaves all three in the destroyed CFG) — cannot
+  observably execute, so its braces drop; a both-silent diamond
+  collapses to the guard's body plus bare labeled falls for the
+  members a routed edge still enters (the && left operand's goto to
+  the merge, the label that used to squat inside the else's braces).
+  A final sweep over the finished body drops every jump to the
+  immediately-next label and every label no remaining jump references
+  — the backward-edge label prepass is conservative (it labels every
+  layout-backward target before knowing the shapes will elide most of
+  those Br's as arm fall-throughs), the sweep is not. Break/continue
+  map the loop-exit/restart edges; any
   routing the text cannot express (a jump whose target never got a
   label, a half-emitted construct) fails the whole pass and the flat
   pre-structuring emitter re-runs — the .c is always a faithful copy

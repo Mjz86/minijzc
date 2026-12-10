@@ -1,0 +1,7 @@
+fn pe(x) { return x + 1; }
+fn po(x) { return x - 1; }
+let t = array(2);
+if (input() != 0 && len(t) != 0) { }
+if (input() >= 0 && t[1] - 7 != 0) { }
+if (t[1] + po(input()) != 0) { let a = pe(input()); let b = t[1]; }
+print 0;
