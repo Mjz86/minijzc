@@ -158,11 +158,9 @@ constexpr bool opt_callcse(std::vector<Fn> &fns,
     }
     const auto evs = evs_store.rows();
     auto may_kill = [](uintlen_t, uintlen_t, uintlen_t, uintlen_t,
-                       const opt_ns::mem_event_t &) noexcept {
-      return false;
-    };
-    const std::vector<opt_ns::mem_hit_t> hits = opt_ns::run_dom_scoped_table<V>(
-        A.dom_tree, drop_at, evs, may_kill);
+                       const opt_ns::mem_event_t &) noexcept { return false; };
+    const std::vector<opt_ns::mem_hit_t> hits =
+        opt_ns::run_dom_scoped_table<V>(A.dom_tree, drop_at, evs, may_kill);
     // ---- the replay : forward every hit load to the remembered
     // value ( the first call 's dst ) , pairing each hit with its
     // call instr in the kernel 's own DFS event order .

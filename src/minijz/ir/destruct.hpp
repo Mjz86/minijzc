@@ -166,10 +166,9 @@ constexpr void split_critical_edges(Fn &fn, DestrStats &ds) {
   gns::calculate_edge_splits<V>(
       forest, has_phi,
       [&](gns::edge_id_t<V> arc, uintlen_t) noexcept {
-        plan.push_back(edge_split_rec_t{uint32_t(arc.from),
-                                        uint32_t(arc.index -
-                                                 row_start[arc.from]),
-                                        uint32_t(arc.to)});
+        plan.push_back(edge_split_rec_t{
+            uint32_t(arc.from), uint32_t(arc.index - row_start[arc.from]),
+            uint32_t(arc.to)});
       },
       [](gns::edge_id_t<V>) noexcept {});
   for (const auto &sp : plan) {
@@ -408,8 +407,8 @@ constexpr void destroy_ssa(Fn &fn, DestrStats &ds) {
       /*copy_callback : ( dst , src , the bi edge , phi , var , seq ) --
          the location pair is the arc 's own , the pred edge rides the
          bi id */
-      [&](uintlen_t dst, uintlen_t src, gns::bi_edge_id_t<V> edge,
-          uintlen_t, uintlen_t, uintlen_t) noexcept {
+      [&](uintlen_t dst, uintlen_t src, gns::bi_edge_id_t<V> edge, uintlen_t,
+          uintlen_t, uintlen_t) noexcept {
         // THE TALLY FACE : the copy event lands at the pred that
         // OWNS pred_edge ( the orchestrator walked FROM -- the pred
         // block ) . THE LOCATION FACE ( the API break 's own ) :

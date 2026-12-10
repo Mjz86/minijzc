@@ -2341,7 +2341,7 @@ static void fz_needs(std::mt19937_64 &rng, KzRec &R) {
       else if (r < 92)
         // out-of-range site id: the DFS bails on it harmlessly
         proutes[k].push_back(opt_ns::route_born_base_v + nsite +
-                            kz_pick(rng, 3));
+                             kz_pick(rng, 3));
       else
         // SENTINEL junk (none_v / pending_v): also bails harmlessly.
         // NOT small in-range ids -- 2/3 would name sites 0/1, and a

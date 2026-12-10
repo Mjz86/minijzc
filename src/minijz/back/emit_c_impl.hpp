@@ -539,6 +539,8 @@ struct CEmit {
     case K::Br:
     case K::Cbr:
       break; // the terminator policies own these
+    case K::Phi:
+      break;
     }
   }
 

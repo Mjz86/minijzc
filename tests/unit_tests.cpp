@@ -2135,8 +2135,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
       return gns::calculate_edge_splits<V>(
           forest, has_phi,
           [&](gns::edge_id_t<V> arc, uintlen_t fresh) noexcept {
-            splits.push_back(
-                split_rec_t{arc.from, arc.to, arc.index, fresh});
+            splits.push_back(split_rec_t{arc.from, arc.to, arc.index, fresh});
           },
           [&](gns::edge_id_t<V>) noexcept { ++plain_count; });
     };
@@ -2344,14 +2343,12 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     std::vector<std::vector<uintlen_t>> succs{{1}, {3, 4}, {0}, {}, {}};
     const auto g = gns::make_basic_forest<V>(succs);
     std::vector<std::pair<uintlen_t, uintlen_t>> ex{};
-    UT(opt_ns::for_each_exit_edge<V>(
-           g, inL, none_v, none_v, none_v,
-           [&](gns::edge_id_t<V>) noexcept {}),
+    UT(opt_ns::for_each_exit_edge<V>(g, inL, none_v, none_v, none_v,
+                                     [&](gns::edge_id_t<V>) noexcept {}),
        "exits: collected");
     opt_ns::for_each_exit_edge<V>(
-        g, inL, none_v, none_v, none_v, [&](gns::edge_id_t<V> arc) noexcept {
-          ex.emplace_back(0, arc.to);
-        });
+        g, inL, none_v, none_v, none_v,
+        [&](gns::edge_id_t<V> arc) noexcept { ex.emplace_back(0, arc.to); });
     UT(ex.size() == 2 && ex[0].second == 3 && ex[1].second == 4,
        "exits: both of b1's out-edges, slot order");
     // b1's first slot (to 3) is edge id 2 (rows: b0=1 slot, b1=2,3)
@@ -2362,14 +2359,13 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
            [&](gns::edge_id_t<V> arc) noexcept { ++got1; }) &&
            got1 == 1,
        "exits: the primary edge (b1's slot 0) is skipped, the other stays");
-    UT(!opt_ns::for_each_exit_edge<V>(
-           g, inL, none_v, 3, none_v,
-           [&](gns::edge_id_t<V>) noexcept {}),
+    UT(!opt_ns::for_each_exit_edge<V>(g, inL, none_v, 3, none_v,
+                                      [&](gns::edge_id_t<V>) noexcept {}),
        "exits: an edge targeting the forbidden block bails");
     std::vector<std::vector<uintlen_t>> degen{{1}, {4, 4}, {0}, {}, {}};
-    UT(!opt_ns::for_each_exit_edge<V>(
-           gns::make_basic_forest<V>(degen), inL, none_v, none_v, none_v,
-           [&](gns::edge_id_t<V>) noexcept {}),
+    UT(!opt_ns::for_each_exit_edge<V>(gns::make_basic_forest<V>(degen), inL,
+                                      none_v, none_v, none_v,
+                                      [&](gns::edge_id_t<V>) noexcept {}),
        "exits: every arm on one outside target is degenerate");
   }
 
@@ -2388,8 +2384,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
        "route: the dead blocks stay dead");
     UT(R.route[3] == 0 && R.route[4] == 1,
        "route: a block under one source reads it outright");
-    UT(R.route[5] == 2 && R.site_block.size() == 1 &&
-           R.site_block[0] == 5,
+    UT(R.route[5] == 2 && R.site_block.size() == 1 && R.site_block[0] == 5,
        "route: the 2-pred re-merge births a phi there");
     {
       const auto row = R.site_proutes.range()[0];
@@ -2494,11 +2489,9 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
                        .key_b = 3,
                        .val = 30});
     std::vector<char> drop2{0, 0, 1}; // block 2 is a join: table drops
-    auto hits2 =
-        opt_ns::run_dom_scoped_table<V>(dom, drop2, evs2, may_kill);
+    auto hits2 = opt_ns::run_dom_scoped_table<V>(dom, drop2, evs2, may_kill);
     UT(!hits2[0].found, "mem: the join drop empties the table before the load");
-    auto hits3 =
-        opt_ns::run_dom_scoped_table<V>(dom, drop, evs2, may_kill);
+    auto hits3 = opt_ns::run_dom_scoped_table<V>(dom, drop, evs2, may_kill);
     UT(hits3[0].found && hits3[0].val == 11 && hits3[0].from_store,
        "mem: the second store kills the first (same slot)");
   }

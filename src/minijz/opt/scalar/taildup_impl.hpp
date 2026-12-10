@@ -220,9 +220,9 @@ struct TdCtx {
   // the born sites live in the plan 's flat pair ( site_block +
   // site_proutes , one CSR for every site 's pred routes ) ; a site '
   // s own pred list is the input row of its block , verbatim
-  opt_ns::route_plan_t<V> rplan{}; // the born-phi sites
-  std::vector<char> isdef{};                  // vreg -> defined by T
-  std::vector<std::vector<char>> need{};      // [source][defv] read via U's phi
+  opt_ns::route_plan_t<V> rplan{};       // the born-phi sites
+  std::vector<char> isdef{};             // vreg -> defined by T
+  std::vector<std::vector<char>> need{}; // [source][defv] read via U's phi
   std::vector<std::vector<uintlen_t>> bvals{}; // per site: defv idxs
   bool bad{};                                // the outside-use scan's bail flag
   std::vector<uint32_t> uphi0{}, uphi1{};    // routing phis per defv
@@ -394,7 +394,8 @@ constexpr void td_route_seed(const An &A, TdCtx &X) {
     dom0[b] = (X.U0 != NONE) && A.dominates(X.U0, b);
     dom1[b] = (X.U1 != NONE) && A.dominates(X.U1, b);
   }
-  X.rplan = opt_ns::calculate_supplier_routes<V>(X.fn.preds, dead, dom0, dom1, 2);
+  X.rplan =
+      opt_ns::calculate_supplier_routes<V>(X.fn.preds, dead, dom0, dom1, 2);
   X.route = X.rplan.route;
 }
 
@@ -447,8 +448,8 @@ constexpr bool td_outside_uses_ok(const Fn &fn, TdCtx &X) {
     return false;
   // the kernel: need[source][defv] + bvals[site] in first-appearance
   // order (the born-phi emission order the commit keys on)
-  opt_ns::calculate_route_needs<V>(2, (uintlen_t)X.defv.size(), X.rplan,
-                                   reads, X.need, X.bvals);
+  opt_ns::calculate_route_needs<V>(2, (uintlen_t)X.defv.size(), X.rplan, reads,
+                                   X.need, X.bvals);
   return true;
 }
 
