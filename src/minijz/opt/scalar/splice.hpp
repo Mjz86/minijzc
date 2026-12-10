@@ -66,8 +66,11 @@ constexpr bool opt_splice(Fn &fn, OptStats &os) {
         break;
       }
   }
-  const opt_ns::splice_plan_t plan =
-      opt_ns::calculate_splice_plan(srows, std::move(prows), 0, has_phi);
+  // the CSR canon ( the lib 's re-face ) : both relations arrive as
+  // the lib 's own forest rows now
+  const opt_ns::splice_plan_t plan = opt_ns::calculate_splice_plan<V>(
+      gns::make_basic_forest<V>(srows), gns::make_basic_forest<V>(prows), 0,
+      has_phi);
   bool any = false;
   for (uint32_t b = 0; b < nb; ++b)
     any |= (plan.merges_of[b] != opt_ns::none_v);

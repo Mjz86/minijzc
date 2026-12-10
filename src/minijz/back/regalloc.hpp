@@ -141,8 +141,9 @@ MJZ_EMIT_FN RaPlan ra_plan(const Fn &fn, const EmitPlan &P) {
       block_sites, args_of_site, def_of_site, skip_site, liv, nv, 0,
       entry_defs);
   // ---- the lib does the coloring ------------------------------------------
-  auto forest = gns::make_basic_forest<V>(adj);
-  auto colored = gns::color_chordal_graph<V>(forest);
+  // ( the CSR canon : calculate_interference_rows IS the forest now --
+  //   the old shape rebuilt a forest out of a per-var vector family )
+  auto colored = gns::color_chordal_graph<V>(adj);
   // ---- assignment: colors 0..4 -> rbx,r12..r15; the rest spill ------------
   std::vector<char> hasloc(nv, 0);
   for (uint32_t v = 0; v < fn.nparams && v < nv; ++v)

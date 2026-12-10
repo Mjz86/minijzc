@@ -104,6 +104,10 @@
 // gns, uintlen_t); the wrapper's own std deps follow
 #include "../graph_lib.hpp"
 
+// the ssa_ns table face ( moved from the String lib , 47168d7 ) :
+// the rename tables + the reflow / merge chain plans
+#include "ssa_tables.hpp"
+
 #include <span>
 #include <vector>
 

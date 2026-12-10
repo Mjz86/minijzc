@@ -343,7 +343,7 @@ struct CloneMap {
 constexpr CloneMap alloc_clone(Fn &fn, const LoopScan &S,
                                const std::vector<char> &inL) {
   // THE B3/B2 FLIP : the mint bijection is the lib 's apply kernel
-  // ( opt_ns::apply_ns::calculate_apply_plan -- the s68 batch ) . the
+  // ( opt_ns::calculate_apply_plan -- the s68 batch ) . the
   // client states the region mask ( inL ) and the clone base ( the
   // append discipline 's own base = the current tail ) ; the kernel
   // returns the PLAN : the fresh count ( the bijection 's span ) ,
@@ -375,7 +375,7 @@ constexpr CloneMap alloc_clone(Fn &fn, const LoopScan &S,
     if (fn.succ1(b) != NONE && (uint32_t)fn.succ1(b) < S.nb)
       rows[b].push_back((uintlen_t)fn.succ1(b));
   }
-  const auto plan = opt_ns::apply_ns::calculate_apply_plan<V>(
+  const auto plan = opt_ns::calculate_apply_plan<V>(
       inL, std::vector<uintlen_t>{}, base, rows, rbegin, rend, extra);
   CloneMap C{};
   C.bmap.assign(S.nb, NONE);

@@ -38,7 +38,7 @@ static const char *const KZ_NAMES[] = {
     "opt.iv", "opt.ai", "opt.key", "opt.leak", "opt.ipa", "opt.equi",
     "opt.liveness", "opt.trace", "opt.escape", "opt.dse",
     // the graph library's algorithm layer (fuzz_graphs.hpp)
-    "gns.invfam", "gns.scc", "gns.seq", "gns.dsu", "gns.search", "gns.dij",
+    "gns.scc", "gns.seq", "gns.dsu", "gns.search", "gns.dij",
     "gns.flow", "gns.stcut", "gns.mcf", "gns.gcut", "gns.dgcut", "gns.maxcut",
     "gns.gh", "gns.mst", "gns.match", "gns.blossom", "gns.bic", "gns.kcore",
     "gns.euler", "gns.tr", "gns.rmas", "gns.dist", "gns.meg", "gns.closure",

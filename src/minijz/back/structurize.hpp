@@ -98,7 +98,7 @@ struct StructPlan {
   // the engine's whole answer, moved in ( the removed list + reason
   // row , the frontiers , the region stack + member rows , the
   // cleaned graph + id trace -- zero copies , zero extra allocations )
-  mjz::opt_ns::structure_ns::sese_structure_t<V> sese{};
+  mjz::graph_ns::opt_ns::sese_structure_t<V> sese{};
   uint32_t n{};
 
   constexpr bool dominates(uint32_t d, uint32_t s) const {
@@ -148,7 +148,7 @@ inline StructPlan make_struct_plan(const Fn &fn, const EmitPlan &P) {
   // (the entry is block 0 -- the destroyed Fn's single entry; the
   // tables are the CLEANED graph's truth, the removed list is the
   // goto territory, the region stack rides along)
-  S.sese = mjz::opt_ns::structure_ns::calculate_sese_structure<V>(fs, 0);
+  S.sese = mjz::graph_ns::opt_ns::calculate_sese_structure<V>(fs, 0);
   auto &se = S.sese;
   S.ib.resize(se.interval_begin.size());
   S.ie.resize(se.interval_end.size());

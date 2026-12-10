@@ -138,7 +138,7 @@
 // reach component pins that defensiveness). The rows pack into the
 // forest by count-prefix-fill in SLOT order over the valid targets
 // only -- the discipline the whole tree builds CSRs by.
-namespace mjz::opt_ns {
+namespace mjz::graph_ns::opt_ns {
 MJZ_CX_FN std::vector<char> calculate_reachable_mask(const auto &succs_rows,
                                                      uintlen_t entry) noexcept {
   const uintlen_t nb = uintlen_t(succs_rows.size());
@@ -176,4 +176,4 @@ MJZ_CX_FN std::vector<char> calculate_reachable_mask(const auto &succs_rows,
     reach[b] = char(!!level[b]);
   return reach;
 }
-} // namespace mjz::opt_ns
+} // namespace mjz::graph_ns::opt_ns

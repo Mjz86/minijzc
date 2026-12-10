@@ -223,7 +223,7 @@ struct TdCtx {
   opt_ns::route_plan_t<V> rplan{};       // the born-phi sites
   std::vector<char> isdef{};             // vreg -> defined by T
   std::vector<std::vector<char>> need{}; // [source][defv] read via U's phi
-  std::vector<std::vector<uintlen_t>> bvals{}; // per site: defv idxs
+  gns::treversal_result_t<V> bvals{}; // per site: defv idxs ( CSR rows )
   bool bad{};                                // the outside-use scan's bail flag
   std::vector<uint32_t> uphi0{}, uphi1{};    // routing phis per defv
   std::vector<std::vector<uint32_t>> bphi{}; // born phis per site
@@ -534,7 +534,7 @@ constexpr void td_emit_bphis(Fn &fn, TdCtx &X) {
     const auto &preds = X.fn.preds[W];
     std::vector<Instr> phis{};
     X.bphi[k].assign(X.defv.size(), NONE);
-    for (uint32_t di : X.bvals[k]) {
+    for (uint32_t di : X.bvals.range()[k]) {
       const uint32_t d = new_anon_vreg(fn, fn.base_of(X.defv[di]));
       X.bphi[k][di] = d;
       phis.push_back({.k = K::Phi,
@@ -589,7 +589,7 @@ constexpr void td_copy_tail(const Fn &fn, const TdCtx &X, int side,
 constexpr void td_install_tail(Fn &fn, uint32_t P,
                                const std::vector<Instr> &tail) {
   // THE B2 FLIP ( the splice face ) : the row-shift fixup sweep is
-  // the lib 's apply kernel 's own ( opt_ns::apply_ns::
+  // the lib 's apply kernel 's own ( opt_ns::
   // calculate_row_shifts -- the s68 batch ) : ONE edit ( the termi-
   // nator at term_pos , removed 1 , added tail.size ( ) ) states
   // every other row 's new coordinates ; the two hand-rolled fixup
@@ -606,7 +606,7 @@ constexpr void td_install_tail(Fn &fn, uint32_t P,
     std::vector<std::pair<uintlen_t, uintlen_t>> rows(fn.nblocks());
     for (uint32_t x = 0; x < fn.nblocks(); ++x)
       rows[x] = {(uintlen_t)fn.blocks[x].begin, (uintlen_t)fn.blocks[x].end};
-    const auto shifted = opt_ns::apply_ns::calculate_row_shifts(
+    const auto shifted = opt_ns::calculate_row_shifts(
         rows, (uintlen_t)term_pos, (uintlen_t)1, (uintlen_t)tail.size());
     for (uint32_t x = 0; x < fn.nblocks(); ++x) {
       if (x == P)

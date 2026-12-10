@@ -1564,17 +1564,6 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
         gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{}, {}}));
     UT(row_is(pure0, 0, {}) && row_is(pure0, 1, {}),
        "pure: zero-def vars place nothing (no seeds)");
-    // the universe transpose: non-square relations both ways -- more
-    // rows than the universe, and entries beyond the row count (the
-    // square sibling sizes by the row count and would index OOB)
-    const std::vector<std::vector<ulen>> rows4 = {{2}, {0, 2}, {1}, {2}};
-    auto uni = gns::make_basic_inv_forest_universe<V>(rows4, 3);
-    UT(row_is(uni, 0, {1}) && row_is(uni, 1, {2}) && row_is(uni, 2, {0, 1, 3}),
-       "universe: 4 var rows over 3 blocks, ascending fill");
-    auto uni2 = gns::make_basic_inv_forest_universe<V>(
-        std::vector<std::vector<ulen>>{{4}, {0, 4}}, 5);
-    UT(row_is(uni2, 0, {1}) && row_is(uni2, 4, {0, 1}),
-       "universe: entries beyond the row count (the square trap)");
   }
   // 16j. MULTI-ENTRY: two idom-self roots, each subtree renamed with
   // FRESH stacks -- a def under root A never reaches a use under root
@@ -1648,95 +1637,9 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     UT(R.def_ordinal[1] == 2,
        "no-zero-entry: block 3's def is version 2 (entry def + phi)");
   }
-  // 16l. the inverse family's GRAPH-TAKING sextet: hand the forest,
-  // get the inverse WITH the edge map -- the mirror of the members
-  // upstream recently added (make_inv / make_inv). The bijection is a
-  // permutation whose payloads follow the flat edges array, the
-  // backward sibling matches the historical member byte-for-byte, and
-  // duplicate edges stay deterministic (the i-th repeated edge owns
-  // the i-th duplicate slot)
-  {
-    const std::vector<std::vector<ulen>> rows = {{1, 2, 1}, {0, 3}, {3, 3}, {}};
-    auto f = gns::make_basic_forest<V>(rows);
-    std::vector<ulen> payloads{};
-    for (ulen i = 0; i < f.edges.size(); ++i)
-      payloads.push_back(7 * i + 3); // payload[i] rides edge i
-    // backward: the forest matches the historical member exactly
-    {
-      auto [inv, bij] = gns::make_inv_edges_bijection<V>(f);
-      const auto member = gns::make_basic_inv_forest<V>(rows);
-      bool eq =
-          inv.nodes_index == member.nodes_index && inv.edges == member.edges;
-      UT(eq, "graph-inv: backward forest == the historical member's");
-      std::vector<char> seen(f.edges.size(), 0);
-      bool perm = bij.size() == f.edges.size();
-      for (ulen i = 0; i < bij.size(); ++i)
-        if (bij[i] < f.edges.size() && !seen[bij[i]])
-          seen[bij[i]] = 1;
-        else
-          perm = false;
-      UT(perm, "graph-inv: the bijection is a permutation of the edge space");
-      bool consistent = true;
-      for (ulen i = 0; i < bij.size(); ++i)
-        consistent &= inv.edges[bij[i]] == f.get_edge_from(i);
-      UT(consistent, "graph-inv: edge i's slot carries its source row (the fix "
-                     "branch's edge-indexed map)");
-    }
-    // forward: rows ascending, matching the universe discipline on the
-    // same node count, and the flat payloads ride along (data +
-    // bijection both)
-    {
-      auto [invf, bijf] = gns::make_finv_edges_bijection<V>(f);
-      const auto wantf =
-          gns::make_basic_inv_forest_universe<V>(rows, ulen(rows.size()));
-      UT(invf.nodes_index == wantf.nodes_index && invf.edges == wantf.edges,
-         "graph-inv: forward forest == the forward-fill discipline");
-      auto invd_ret = gns::make_finv_edges_data_bijection<V>(f, payloads);
-      auto &invd = invd_ret.first;
-      auto &dd = invd_ret.second.first;
-      auto &bijd = invd_ret.second.second;
-      UT(invd.nodes_index == invf.nodes_index && invd.edges == invf.edges,
-         "graph-inv: the data sibling lands the same forest");
-      bool pay = true, bijeq = true;
-      for (ulen i = 0; i < dd.size(); ++i) {
-        pay &= dd[i] == payloads[bijf[i]];
-        bijeq &= bijd[i] == bijf[i];
-      }
-      UT(pay, "graph-inv: each slot carries its source edge's payload");
-      UT(bijeq, "graph-inv: the data sibling's map matches the plain one");
-      // the payload reference, spelled out: row b's j-th edge's payload
-      // lands in target rows[b][j]'s row, source-ascending
-      std::vector<std::vector<ulen>> want_pay(rows.size());
-      for (ulen b = 0; b < rows.size(); ++b)
-        for (ulen j = 0; j < rows[b].size(); ++j)
-          want_pay[rows[b][j]].push_back(payloads[f.nodes_index[b] + j]);
-      bool refs = true;
-      for (ulen e = 0; e < rows.size(); ++e) {
-        refs &= invd.nodes_index[e] + want_pay[e].size() ==
-                (e + 1 < rows.size() ? invd.nodes_index[e + 1]
-                                     : ulen(invd.edges.size()));
-        for (ulen j = 0; j < want_pay[e].size() && refs; ++j)
-          refs &= dd[invd.nodes_index[e] + j] == want_pay[e][j];
-      }
-      UT(refs, "graph-inv: the payload rows match the spelled-out "
-               "reference");
-    }
-    // duplicates: the i-th repeated edge owns the i-th duplicate slot
-    // (occurrence order, ascending -- deterministic)
-    {
-      const std::vector<std::vector<ulen>> dup = {{1, 1}, {}};
-      auto fd = gns::make_basic_forest<V>(dup);
-      auto [inv, bij] = gns::make_finv_edges_bijection<V>(fd);
-      UT(inv.edges.size() == 2 && inv.edges[0] == 0 && inv.edges[1] == 0,
-         "graph-inv: both duplicate edges transpose into row 1");
-      UT(bij[0] == 0 && bij[1] == 1,
-         "graph-inv: the i-th repeated edge owns the i-th dup slot "
-         "(slot order, deterministic)");
-    }
-  }
 }
 
-// ---- 17. the generic optimization kernels (mjz::opt_ns,
+// ---- 17. the generic optimization kernels (mjz::graph_ns::opt_ns,
 // opt/opt_generic.hpp) ---------------------------------- Pure index-space
 // contracts, no Fn/Instr involved: mark-sweep liveness, scoped value
 // numbering (incl. N-ary phi congruence), the conditional-constant engine
@@ -1879,8 +1782,9 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     // like the IR's terminators.)
     opt_ns::sccp_engine_t<V> E{};
     // blocks: 0 -> {1, 2}; 1 -> {3}; 2 -> {3}; 3 -> {}
-    E.succs = {{1, none_v}, {3, none_v}, {3, none_v}, {none_v, none_v}};
-    E.sites_of_block = {{0, 1}, {2, 3}, {4, 5}, {6}};
+    E.succs = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{1, none_v}, {3, none_v}, {3, none_v}, {none_v, none_v}});
+    E.sites_of_block = gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{{0, 1}, {2, 3}, {4, 5}, {6}}});
     E.sites.resize(7);
     E.sites[0].kind = opt_ns::sccp_value_v; // d0 = const 1
     E.sites[0].dst = 0;
@@ -1899,7 +1803,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     E.phi_entry_pred = {1, 2};
     E.phi_entry_arg = {1, 2};
     E.phi_entry_begin = {0, 2};
-    E.uses = {{1}, {6}, {6}, {}}; // d0 read by the cbr; d1/d2 by the phi
+    E.uses = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{1}, {6}, {6}, {}}); // d0 read by the cbr; d1/d2 by the phi
     E.entry_block = 0;
     E.lat.assign(4, opt_ns::sccp_top_v);
     E.cval.assign(4, 0);
@@ -1935,8 +1840,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     // self-loop -- the classic SCCP proof the local fold cannot make
     opt_ns::sccp_engine_t<V> E{};
     // blocks: 0 -> {1}; 1 -> {1, 2} (back edge slot 0, exit slot 1); 2 -> {}
-    E.succs = {{1, none_v}, {1, 2}, {none_v, none_v}};
-    E.sites_of_block = {{0, 4}, {1, 2, 3}, {}};
+    E.succs = gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{{1, none_v}, {1, 2}, {none_v, none_v}}});
+    E.sites_of_block = gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{{0, 4}, {1, 2, 3}, {}}});
     E.sites.resize(5);
     E.sites[0].kind = opt_ns::sccp_value_v; // d3 = const 0
     E.sites[0].dst = 3;
@@ -1952,8 +1857,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     E.phi_entry_pred = {0, 1};
     E.phi_entry_arg = {3, 2};
     E.phi_entry_begin = {0, 2};
-    E.uses = {
-        {3}, {2}, {1}, {1}}; // cbr reads d0; copy reads d1; phi reads d3/d2
+    E.uses = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{3}, {2}, {1}, {1}}); // cbr reads d0; copy reads d1; phi reads d3/d2
     E.entry_block = 0;
     E.lat.assign(4, opt_ns::sccp_top_v);
     E.cval.assign(4, 0);
@@ -1982,8 +1887,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     // carrying 5 -> CONST 5 with a differing third -> OVERDEF
     opt_ns::sccp_engine_t<V> E{};
     // 0 -> {1, 2, 3}; each of 1..3 -> {4}
-    E.succs = {{1, 2, 3}, {4}, {4}, {4}, {}};
-    E.sites_of_block = {{0, 4}, {1, 5}, {2, 6}, {3, 7}, {8, 9}};
+    E.succs = gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{{1, 2, 3}, {4}, {4}, {4}, {}}});
+    E.sites_of_block = gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{{0, 4}, {1, 5}, {2, 6}, {3, 7}, {8, 9}}});
     E.sites.resize(10);
     E.sites[0].kind = opt_ns::sccp_value_v; // d0 = const 5
     E.sites[0].dst = 0;
@@ -2008,7 +1913,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     E.phi_entry_pred = {1, 2, 3, 1, 2, 3};
     E.phi_entry_arg = {1, 2, 3, 1, 2, 0};
     E.phi_entry_begin = {0, 3, 6};
-    E.uses = {{9}, {8, 9}, {8, 9}, {8}, {}, {}}; // one row per var
+    E.uses = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{9}, {8, 9}, {8, 9}, {8}, {}, {}}); // one row per var
     E.entry_block = 0;
     E.lat.assign(6, opt_ns::sccp_top_v);
     E.cval.assign(6, 0);
@@ -2038,8 +1944,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     // phi block carries the arg when EITHER edge is executable
     opt_ns::sccp_engine_t<V> E{};
     // 0 -> {1, 1} (both arms on one block); 1 -> {}
-    E.succs = {{1, 1}, {none_v}};
-    E.sites_of_block = {{0, 1}, {2}};
+    E.succs = gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{{1, 1}, {none_v}}});
+    E.sites_of_block = gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{{0, 1}, {2}}});
     E.sites.resize(3);
     E.sites[0].kind = opt_ns::sccp_value_v; // d0 = const 3
     E.sites[0].dst = 0;
@@ -2052,7 +1958,8 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     E.phi_entry_pred = {0, 0};
     E.phi_entry_arg = {0, 0};
     E.phi_entry_begin = {0, 2};
-    E.uses = {{2}, {}}; // the phi reads d0 (both entries)
+    E.uses = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{2}, {}}); // the phi reads d0 (both entries)
     E.entry_block = 0;
     E.lat.assign(2, opt_ns::sccp_top_v);
     E.cval.assign(2, 0);
@@ -2184,27 +2091,33 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     std::vector<std::vector<uintlen_t>> srows = {{1}, {2}, {3}, {}};
     std::vector<std::vector<uintlen_t>> prows = preds_of(srows);
     std::vector<char> has_phi = {0, 0, 0, 0};
-    auto plan = opt_ns::calculate_splice_plan(srows, prows, 0, has_phi);
+    auto plan = opt_ns::calculate_splice_plan<V>(
+        gns::make_basic_forest<V>(srows), gns::make_basic_forest<V>(prows), 0,
+        has_phi);
     UT(plan.merges_of[0] == 1 && plan.absorbed_of[1] == 0,
        "splice: block 0 absorbs its single pred'd successor");
     UT(plan.merges_of[2] == 3 && plan.absorbed_of[3] == 2,
        "splice: the chain pairs twice in ONE sweep (matchings only)");
     // a SELF-LOOP successor and the ENTRY successor are kept
-    auto plan_self = opt_ns::calculate_splice_plan(
-        std::vector<std::vector<uintlen_t>>{{0}},
-        std::vector<std::vector<uintlen_t>>{{0}}, 0, has_phi);
+    auto plan_self = opt_ns::calculate_splice_plan<V>(
+        gns::make_basic_forest<V>(std::vector<std::vector<uintlen_t>>{{0}}),
+        gns::make_basic_forest<V>(std::vector<std::vector<uintlen_t>>{{0}}), 0,
+        has_phi);
     UT(plan_self.merges_of[0] == none_v,
        "splice: the self-loop successor is kept (s == b)");
-    auto plan_entry = opt_ns::calculate_splice_plan(
-        std::vector<std::vector<uintlen_t>>{{1}, {0}},
-        std::vector<std::vector<uintlen_t>>{{1}, {0}}, 0, has_phi);
+    auto plan_entry = opt_ns::calculate_splice_plan<V>(
+        gns::make_basic_forest<V>(std::vector<std::vector<uintlen_t>>{{1}, {0}}),
+        gns::make_basic_forest<V>(std::vector<std::vector<uintlen_t>>{{1}, {0}}),
+        0, has_phi);
     UT(plan_entry.merges_of[1] == none_v && plan_entry.absorbed_of[0] == none_v,
        "splice: nobody absorbs the entry (s == entry is kept)");
     // a phi-holding successor is refused
     std::vector<std::vector<uintlen_t>> srows3 = {{1}, {2}, {}};
     std::vector<std::vector<uintlen_t>> prows3 = preds_of(srows3);
     std::vector<char> has_phi3 = {0, 1, 0};
-    auto plan3x = opt_ns::calculate_splice_plan(srows3, prows3, 0, has_phi3);
+    auto plan3x = opt_ns::calculate_splice_plan<V>(
+        gns::make_basic_forest<V>(srows3), gns::make_basic_forest<V>(prows3), 0,
+        has_phi3);
     UT(plan3x.merges_of[0] == none_v,
        "splice: a phi-holding successor is refused");
   }
@@ -2239,23 +2152,26 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     sargs[2] = {3};
     std::vector<char> eligible = {1, 1, 1};
     auto pick = opt_ns::calculate_first_invariant_site<V>(
-        std::vector<uintlen_t>{1}, 0, 3, in_loop, def_block, cmask, db, de, sob,
-        sargs, eligible);
+        std::vector<uintlen_t>{1}, 0, 3, in_loop, def_block, cmask, db, de,
+        gns::make_basic_forest<V>(sob), gns::make_basic_forest<V>(sargs),
+        eligible);
     UT(pick.first == 0 && pick.second == 0,
        "inv: the header's invariant site is found FIRST (the unswitch feed)");
     // make the header site read the inside def: the body's const site wins
     sargs[0] = {1};
     pick = opt_ns::calculate_first_invariant_site<V>(
-        std::vector<uintlen_t>{1}, 0, 3, in_loop, def_block, cmask, db, de, sob,
-        sargs, eligible);
+        std::vector<uintlen_t>{1}, 0, 3, in_loop, def_block, cmask, db, de,
+        gns::make_basic_forest<V>(sob), gns::make_basic_forest<V>(sargs),
+        eligible);
     UT(pick.first == 1 && pick.second == 2,
        "inv: an inside-const operand is invariant (value, not location)");
     // an outside def that does not dominate the preheader is NOT invariant
     sargs[2] = {2};
     eligible = {1, 0, 1};
     pick = opt_ns::calculate_first_invariant_site<V>(
-        std::vector<uintlen_t>{1}, 0, 3, in_loop, def_block, cmask, db, de, sob,
-        sargs, eligible);
+        std::vector<uintlen_t>{1}, 0, 3, in_loop, def_block, cmask, db, de,
+        gns::make_basic_forest<V>(sob), gns::make_basic_forest<V>(sargs),
+        eligible);
     UT(pick.first == none_v,
        "inv: outside-but-not-dominating defs refuse the hoist");
   }
@@ -2307,7 +2223,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
   }
 }
 
-// ---- 18. the second kernel wave (mjz::opt_ns, opt/opt_generic.hpp):
+// ---- 18. the second kernel wave (mjz::graph_ns::opt_ns, opt/opt_generic.hpp):
 // loop-shape CFG math, the supplier-routing fixpoint, the alias
 // identity fixpoint, the dominator-scoped memory table, the interval
 // lattice + the abstract-interpretation driver, the mixed sort key,
@@ -2408,10 +2324,11 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     // the need closure: one read through site 0 needs both sources
     std::vector<std::pair<uintlen_t, uintlen_t>> reads{{2, 7}};
     std::vector<std::vector<char>> need{};
-    std::vector<std::vector<uintlen_t>> bvals{};
+    gns::treversal_result_t<V> bvals{};
     opt_ns::calculate_route_needs<V>(2, 8, R, reads, need, bvals);
-    UT(need[0][7] && need[1][7] && !need[0][0] && bvals[0].size() == 1 &&
-           bvals[0][0] == 7,
+    UT(need[0][7] && need[1][7] && !need[0][0] &&
+           std::ranges::size(bvals.range()[0]) == 1 &&
+           bvals.range()[0][0] == 7,
        "needs: a read through the born site needs both suppliers");
   }
 
@@ -2498,17 +2415,17 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
 
   // 18f. the interval lattice
   {
-    using opt_ns::iv_ns::iv_t;
-    UT(opt_ns::iv_ns::iv_join(iv_t{0, 0, true}, iv_t{2, 5, false}).lo == 2,
+    using opt_ns::iv_t;
+    UT(opt_ns::iv_join(iv_t{0, 0, true}, iv_t{2, 5, false}).lo == 2,
        "iv: hull with bottom is the identity");
     iv_t old{0, 10, false};
-    opt_ns::iv_ns::iv_narrow(old, iv_t{5, 20, false});
+    opt_ns::iv_narrow(old, iv_t{5, 20, false});
     UT(old.lo == 5 && old.hi == 10, "iv: narrowing intersects");
-    opt_ns::iv_ns::iv_narrow(old, iv_t{50, 60, false});
+    opt_ns::iv_narrow(old, iv_t{50, 60, false});
     UT(old.lo == 5 && old.hi == 10,
        "iv: an empty intersection keeps the old sound state");
-    UT(opt_ns::iv_ns::iv_excludes_zero(iv_t{1, 5, false}) &&
-           !opt_ns::iv_ns::iv_excludes_zero(iv_t{-1, 5, false}),
+    UT(opt_ns::iv_excludes_zero(iv_t{1, 5, false}) &&
+           !opt_ns::iv_excludes_zero(iv_t{-1, 5, false}),
        "iv: the divisor trap predicates");
   }
 
@@ -2516,15 +2433,15 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
   // header only, then narrowed -- [5,5] grows to [5, MAX] and stays
   {
     struct CB {
-      void entry_top(std::vector<opt_ns::iv_ns::iv_t> &st) const {
+      void entry_top(std::vector<opt_ns::iv_t> &st) const {
         for (auto &x : st)
           x = {INT64_MIN, INT64_MAX, false};
       }
       void refine_edge(uintlen_t, uintlen_t,
-                       std::vector<opt_ns::iv_ns::iv_t> &) const {}
-      void phi_join(uintlen_t, std::vector<opt_ns::iv_ns::iv_t> &,
-                    const opt_ns::iv_ns::iv_t *, uintlen_t) const {}
-      void transfer(uintlen_t b, std::vector<opt_ns::iv_ns::iv_t> &st) const {
+                       std::vector<opt_ns::iv_t> &) const {}
+      void phi_join(uintlen_t, std::vector<opt_ns::iv_t> &,
+                    const opt_ns::iv_t *, uintlen_t) const {}
+      void transfer(uintlen_t b, std::vector<opt_ns::iv_t> &st) const {
         if (b == 0) {
           st[0] = {5, 5, false}; // the constant seed
           return;
@@ -2536,7 +2453,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     // 0 -> 1, 1 -> 1 (the self-loop header is its own latch)
     std::vector<std::vector<uintlen_t>> preds{{}, {0, 1}};
     std::vector<char> widen_at{0, 1};
-    auto R = opt_ns::ai_ns::solve_forward<V>(2, 1, preds, widen_at, 0, 4, 8, 3,
+    auto R = opt_ns::solve_forward<V>(2, 1, preds, widen_at, 0, 4, 8, 3,
                                              CB{});
     UT(R.converged, "ai: the counter loop converges under header widening");
     UT(R.entry[1].lo == 5 && R.entry[1].hi == INT64_MAX,

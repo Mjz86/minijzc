@@ -120,7 +120,7 @@ struct LoopScan {
 
 constexpr LoopScan loop_scan(const Fn &fn, const An &A) {
   // THE S70 FLIP : the census tables are the LIB 's now (
-  // opt_ns::census_ns::calculate_census_tables ) -- the client
+  // opt_ns::calculate_census_tables ) -- the client
   // supplies the site stream ( block spans + the def/const/value
   // readers , the SAME table shapes the liveness + interference
   // kernels already speak ) and the kernel states def-site /
@@ -150,7 +150,7 @@ constexpr LoopScan loop_scan(const Fn &fn, const An &A) {
       value_of_site[i] = (uintlen_t)I.c;
     }
   }
-  const auto C = opt_ns::census_ns::calculate_census_tables<V>(
+  const auto C = opt_ns::calculate_census_tables<V>(
       block_sites, def_of_site, const_of_site, value_of_site, S.nv);
   // the TYPE BRIDGE : the census speaks uintlen_t ( the lib 's own
   // index vocabulary ) ; the LoopScan tables are the IR 's uint32 /
@@ -167,7 +167,7 @@ constexpr LoopScan loop_scan(const Fn &fn, const An &A) {
     S.defb[v] = (uint32_t)C.def_block[v];
   }
   const std::vector<uintlen_t> hdrs =
-      opt_ns::census_ns::calculate_innermost_first_headers<V>(A.inner, A.nest);
+      opt_ns::calculate_innermost_first_headers<V>(A.inner, A.nest);
   S.headers.resize(hdrs.size());
   for (uintlen_t i = 0; i < hdrs.size(); ++i)
     S.headers[i] = (uint32_t)hdrs[i];

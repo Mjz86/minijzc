@@ -62,7 +62,7 @@
 //   * opt_ns::iv_ns -- the interval lattice (the hull join, the narrowing
 //     meet, equality, the trap-safety predicates): pure int64 math, no
 //     op vocabulary. Iv below IS that lattice type.
-//   * opt_ns::ai_ns::solve_forward -- the abstract-interpretation driver:
+//   * opt_ns::solve_forward -- the abstract-interpretation driver:
 //     plain rounds growing up from bottom, widening at the CLIENT'S
 //     chosen points only (the loop-headers mask -- the Cousot
 //     discipline; widening everywhere re-inflates refined states and
@@ -72,7 +72,7 @@
 //     sccp transfer precedent): iv_bin/iv_transfer (they speak the
 //     compiler's op ids), the edge fact (iv_refine over the pred's
 //     comparison), the phi rule, and the patience caps.
-using Iv = opt_ns::iv_ns::iv_t;
+using Iv = opt_ns::iv_t;
 constexpr uint64_t u64_abs(val_t v) { // |v| saturating at 2^63
   uint64_t u = (uint64_t)v;
   return (u >> 63) ? (uint64_t)0 - u : u;
@@ -345,7 +345,7 @@ constexpr void iv_transfer(const Fn &fn, uint32_t i, uint32_t nv,
   }
 }
 
-// ---- the driver call: the fixpoint is opt_ns::ai_ns::solve_forward;
+// ---- the driver call: the fixpoint is opt_ns::solve_forward;
 // this gather states the IR (the comparison behind each branch, the
 // phi rule's keyed args, the per-block transfers) as callbacks and
 // reads back the entry table + the convergence flag
@@ -454,7 +454,7 @@ constexpr Ranges range_analyze(const Fn &fn, const An &A) {
           else if (I.f == p && I.b2 != NONE)
             arg = I.b2;
           if (arg != NONE && arg < nv)
-            acc = opt_ns::iv_ns::iv_join(acc, exits[(size_t)p * nv + arg]);
+            acc = opt_ns::iv_join(acc, exits[(size_t)p * nv + arg]);
         }
         st[I.dst] = acc;
       }
@@ -466,7 +466,7 @@ constexpr Ranges range_analyze(const Fn &fn, const An &A) {
     }
   };
   const CB cb{fn, nb, nv, is_cmp_def};
-  const opt_ns::ai_ns::ai_result_t<V> R = opt_ns::ai_ns::solve_forward<V>(
+  const opt_ns::ai_result_t<V> R = opt_ns::solve_forward<V>(
       nb, nv, fn.preds, widen_at, 0, plain, widened_cap, 3, cb);
   if (!R.converged) {
     // no fixpoint (pathological CFG): every claim would rest on an
@@ -494,7 +494,7 @@ constexpr std::vector<Iv> iv_edge_state(const Ranges &RA, uint32_t p,
                                         uint32_t b, const Fn &fn,
                                         const CmpFn &cmp) {
   // THE EDGE-KERNEL FLIP : the walk ( exit copy + the branch fact
-  // refine ) is the LIB 's edge_ns::calculate_edge_state -- the
+  // refine ) is the LIB 's opt_ns::calculate_edge_state -- the
   // same three steps the adapter hand-rolled ( copy the exit row ,
   // hand the copy to the refine callback , return ) . the refine
   // callback is the analysis 's OWN branch-fact rule ( iv_refine
@@ -508,7 +508,7 @@ constexpr std::vector<Iv> iv_edge_state(const Ranges &RA, uint32_t p,
     return {};
   // the exit row AS an edge_state view ( the { lo , hi , bot }
   // members -- the same shape the kernel walks )
-  opt_ns::edge_ns::edge_state_t view{};
+  opt_ns::edge_state_t view{};
   view.lo.resize(nv);
   view.hi.resize(nv);
   view.bot.resize(nv);
@@ -518,7 +518,7 @@ constexpr std::vector<Iv> iv_edge_state(const Ranges &RA, uint32_t p,
     view.hi[v] = e.hi;
     view.bot[v] = e.bot ? 1 : 0;
   }
-  const auto refine = [&](opt_ns::edge_ns::edge_state_t &st) {
+  const auto refine = [&](opt_ns::edge_state_t &st) {
     const Instr &term = fn.code[fn.blocks[p].end - 1];
     if (term.k != K::Cbr)
       return;
@@ -544,7 +544,7 @@ constexpr std::vector<Iv> iv_edge_state(const Ranges &RA, uint32_t p,
       st.bot[D.b2] = y.bot ? 1 : 0;
     }
   };
-  opt_ns::edge_ns::calculate_edge_state<V>(view, view, nv, refine);
+  opt_ns::calculate_edge_state<V>(view, view, nv, refine);
   std::vector<Iv> edge(nv);
   for (uint32_t v = 0; v < nv; ++v)
     edge[v] = {view.lo[v], view.hi[v], view.bot[v] != 0};

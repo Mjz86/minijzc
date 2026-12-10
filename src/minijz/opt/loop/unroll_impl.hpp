@@ -121,7 +121,7 @@ struct UnrScan {
 // as the original's single fused loop did.
 constexpr void unr_defs(Fn &fn, UnrScan &S) {
   // THE S70 FLIP : the census tables are the LIB 's (
-  // opt_ns::census_ns::calculate_census_tables ) -- the same flip
+  // opt_ns::calculate_census_tables ) -- the same flip
   // loop_scan took . the site stream : the block spans + the
   // def/const/value readers ( the K::Const predicate is the
   // vocabulary , stated as the reader row ) .
@@ -143,7 +143,7 @@ constexpr void unr_defs(Fn &fn, UnrScan &S) {
       value_of_site[i] = (uintlen_t)I.c;
     }
   }
-  const auto C = opt_ns::census_ns::calculate_census_tables<V>(
+  const auto C = opt_ns::calculate_census_tables<V>(
       block_sites, def_of_site, const_of_site, value_of_site, S.nv);
   // THE TYPE BRIDGE : uintlen_t census -> uint32/val_t tables ( the
   // same implicit conversion the hand roll did at every assignment )
@@ -511,7 +511,7 @@ constexpr bool unr_zero_trip(Fn &fn, UnrLoop &L) {
 // the output (vreg numbering feeds the register audit table).
 constexpr void unr_build_maps(Fn &fn, UnrScan &S, UnrLoop &L, UnrMaps &M) {
   // THE B2 FLIP : the K+1 bijection mint is the lib 's apply kernel
-  // ( opt_ns::apply_ns::calculate_apply_plan -- the s68 batch ) , one
+  // ( opt_ns::calculate_apply_plan -- the s68 batch ) , one
   // plan PER COPY LAYER : each layer 's mask is the loop region (
   // the K-th layer 's own : header only ) , the bijection 's span is
   // the plan 's fresh count , the boundary rekeys + the row reflow
@@ -541,7 +541,7 @@ constexpr void unr_build_maps(Fn &fn, UnrScan &S, UnrLoop &L, UnrMaps &M) {
       if (fn.succ1(b) != NONE && (uint32_t)fn.succ1(b) < S.nb)
         rows[b].push_back((uintlen_t)fn.succ1(b));
     }
-    const auto plan = opt_ns::apply_ns::calculate_apply_plan<V>(
+    const auto plan = opt_ns::calculate_apply_plan<V>(
         mask, std::vector<uintlen_t>{}, base, rows, rbegin, rend, extra);
     (void)plan; // the span + rekeys + tail : the driver 's own commit
                 // reads them ; the mint order is the plan 's own

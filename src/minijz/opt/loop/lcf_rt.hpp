@@ -135,7 +135,7 @@ constexpr bool lcf_rt_fold(Fn &fn, OptStats &os, const LcfRtIn &In) {
                        kc[IP.pre_arg] && kv[IP.pre_arg] >= 0 &&
                        In.step_mag == 1;
   // THE B2 FLIP : the guard pair mint is the lib 's apply kernel 's
-  // ( opt_ns::apply_ns::calculate_apply_plan -- the s68 batch ) : the
+  // ( opt_ns::calculate_apply_plan -- the s68 batch ) : the
   // two fresh blocks are the plan 's own span ( mask = {G} , the
   // pair follows ascending ) , the reflow states the tail they land
   // inside . the mint walk consumes the plan 's fresh count in its
@@ -158,7 +158,7 @@ constexpr bool lcf_rt_fold(Fn &fn, OptStats &os, const LcfRtIn &In) {
           rows[b].push_back((uintlen_t)fn.succ1(b));
       }
     }
-    const auto plan = opt_ns::apply_ns::calculate_apply_plan<V>(
+    const auto plan = opt_ns::calculate_apply_plan<V>(
         mask, std::vector<uintlen_t>{}, G, rows, rbegin, rend, 0);
     (void)plan; // the span + tail : the emit 's own append discipline
   }

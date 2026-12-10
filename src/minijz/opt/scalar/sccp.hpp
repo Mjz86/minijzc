@@ -81,26 +81,28 @@ constexpr bool opt_sccp(Fn &fn, OptStats &os, bool is_main = false) {
   // ---- the site tables: uses, kinds, and the N-ary phi records (this
   // IR: two (pred, arg) entries per phi, slot order t then f)
   opt_ns::sccp_engine_t<V> E{};
-  E.succs.assign(nb, {});
+  std::vector<std::vector<uintlen_t>> succ_rows(nb);
   for (uint32_t b = 0; b < nb; ++b) {
-    E.succs[b].push_back(U(fn.succ0(b)));
-    E.succs[b].push_back(U(fn.succ1(b)));
+    succ_rows[b].push_back(U(fn.succ0(b)));
+    succ_rows[b].push_back(U(fn.succ1(b)));
   }
-  std::vector<std::vector<uintlen_t>> uses(nv);
+  // the CSR canon : the engine takes the lib 's own forest rows now
+  E.succs = gns::make_basic_forest<V>(succ_rows);
+  std::vector<std::vector<uintlen_t>> uses_rows(nv);
   std::vector<uint32_t> defi(nv, NONE); // def-less vregs feed the init below
   E.sites.assign(fn.code.size(), {});
-  E.sites_of_block.assign(nb, {});
+  std::vector<std::vector<uintlen_t>> sites_rows(nb);
   {
     uintlen_t ord = 0;
     for (uint32_t b = 0; b < nb; ++b)
       for (uint32_t i = fn.blocks[b].begin; i < fn.blocks[b].end; ++i) {
         if (i >= fn.code.size())
           return false; // malformed: refuse
-        E.sites_of_block[b].push_back(i);
+        sites_rows[b].push_back(i);
         const Instr &I = fn.code[i];
         auto bump = [&](uint32_t v) {
           if (v != NONE && v < nv)
-            uses[v].push_back(i);
+            uses_rows[v].push_back(i);
         };
         bump(I.a);
         bump(I.b2);
@@ -130,7 +132,9 @@ constexpr bool opt_sccp(Fn &fn, OptStats &os, bool is_main = false) {
       }
     E.phi_entry_begin.push_back(2 * ord);
   }
-  E.uses = std::move(uses);
+  // the CSR canon : both row families pack into the forest shape
+  E.sites_of_block = gns::make_basic_forest<V>(sites_rows);
+  E.uses = gns::make_basic_forest<V>(uses_rows);
   E.entry_block = 0;
   // initial states: params and def-less vregs are runtime values (OVERDEF)
   E.lat.assign(nv, opt_ns::sccp_top_v);

@@ -11,18 +11,20 @@
 #define MJZ_aggregate_tuple_workaround false
 #include "../mjz_lib/alllib_import.hpp"
 
-// the generic-folder families now live in the String repo itself ( the
-// fix branch , port commit c573826 ) : mjz_lib/opt/ ( the 20-header
-// kernel family ) and mjz_lib/graph/inverse.hpp ( the sixteen-axis
-// inverse family ) ride the vendored clone 's own alllib chain -- the
-// two generic/ includes below DIED with the flip ( the byte-identical
-// upstream copies replaced them ; generic/mjz_lib/opt + inverse stay
-// as dead carriers for the author 's diff review only ) .
-// ( historical note , ckpt 41 : the nine graph families flow / cut /
-// matching / mst / biconnect / euler / distances / rmas / ssa_rename
-// moved INTO the lib at 21f400e . )
+// the generic-folder families live in the String repo itself ( the
+// fix branch ) : mjz_lib/opt/ ( the kernel family ) rides the
+// vendored clone 's own alllib chain -- the generic/ includes died
+// with the flip ( the byte-identical upstream copies replaced them ;
+// generic/mjz_lib/opt stays as a dead carrier for the author 's diff
+// review only ) . ( the sixteen-axis inverse family and the ssa_ns
+// table face RETIRED from the lib -- the canonical transpose members
+// are csr.hpp 's own , the rename tables are this tree 's ssa_tables
+// . )
 
 using namespace mjz;
 namespace gns = mjz::graph_ns;
+// the lib 's own family now nests under graph_ns ( the 3d92d24 round )
+// : the bare opt_ns reaches stay valid
+using namespace mjz::graph_ns;
 inline constexpr version_t V{};
 using ulen = uintlen_t;

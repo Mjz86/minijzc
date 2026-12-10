@@ -88,10 +88,15 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
     // through its const refs AFTER build_fn ran , so the mutation is
     // the refresh channel ) .
     std::vector<char> eligible{};
-    std::vector<std::vector<uintlen_t>> sargs{};
-    std::vector<std::vector<uintlen_t>> sites_of_block{};
+    std::vector<std::vector<uintlen_t>> sargs_rows{};
+    std::vector<std::vector<uintlen_t>> sites_rows{};
+    // the CSR faces ( the lib 's own row shape ) : REBUILT by build_fn
+    // every round -- the kernel reads them through its const refs AFTER
+    // build_fn ran ( the same refresh channel the rows ride )
+    gns::basic_forest_t<V, std::vector<uintlen_t>> sites_f{};
+    gns::basic_forest_t<V, std::vector<uintlen_t>> args_f{};
     // THE hoist_ns FLIP : the 10-round one-site-at-a-time loop is
-    // the lib's hoist fixpoint driver ( opt_ns::hoist_ns::
+    // the lib's hoist fixpoint driver ( opt_ns::
     // run_hoist_rounds -- the s68 batch 's kernel ) : build_fn
     // recomputes the def/const tables after every applied plan ( a
     // hoist removes a def from the loop , which can make more
@@ -126,7 +131,7 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
       //      CONSTANT divisor outside {0, -1} is the one context-free
       //      safety -- nt proofs are control-flow-sensitive), no
       //      arena/stdin/call. The invariance predicate and the scan
-      //      discipline are the kernel's ( opt_ns::hoist_ns::
+      //      discipline are the kernel's ( opt_ns::
       //      calculate_hoist_plan -- the plan batch ) ; the round
       //      driver ( run_hoist_rounds ) recomputes the tables after
       //      every applied plan and stops at the quiet round or the
@@ -136,11 +141,11 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
       };
       const uint32_t n = (uint32_t)fn.code.size();
       eligible.assign(n, 0);
-      sargs.assign(n, std::vector<uintlen_t>{});
-      sites_of_block.assign(fn.nblocks(), std::vector<uintlen_t>{});
+      sargs_rows.assign(n, std::vector<uintlen_t>{});
+      sites_rows.assign(fn.nblocks(), std::vector<uintlen_t>{});
       for (uint32_t bb = 0; bb < fn.nblocks(); ++bb)
         for (uint32_t i = fn.blocks[bb].begin; i < fn.blocks[bb].end; ++i) {
-          sites_of_block[bb].push_back(i);
+          sites_rows[bb].push_back(i);
           const Instr &I = fn.code[i];
           if (I.dst == NONE)
             continue; // control/print: no
@@ -172,14 +177,17 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
           if (I.k == K::Call)
             continue; // callee may print/trap/read stdin: never invariant
           eligible[i] = 1;
-          sargs[i] = {U(I.a), U(I.b2)};
+          sargs_rows[i] = {U(I.a), U(I.b2)};
         }
+      // the CSR pack ( once per round -- the count-prefix-fill )
+      sites_f = gns::make_basic_forest<V>(sites_rows);
+      args_f = gns::make_basic_forest<V>(sargs_rows);
       return std::pair{X_tables.defb, X_tables.kc};
     };
     // the apply : commit every planned site ( the plan is in scan
     // order ; the surgery is the old single-site commit , driven
     // from the batch )
-    auto apply_fn = [&](const mjz::opt_ns::hoist_ns::hoist_plan_t &P) noexcept {
+    auto apply_fn = [&](const mjz::graph_ns::opt_ns::hoist_plan_t &P) noexcept {
       // the batch 's sites carry PRE-BATCH indices : every applied
       // site 's surgery ( erase at its index + nadd inserts at the
       // preheader , BOTH below every later site ) shifts the
@@ -264,10 +272,13 @@ constexpr bool opt_licm(Fn &fn, const An &A, OptStats &os) {
     };
     // the driver : the tables rebuild + the plan + the apply , to
     // the quiet round or the 10 cap
-    const mjz::opt_ns::hoist_ns::hoist_result_t HR =
-        mjz::opt_ns::hoist_ns::run_hoist_rounds<V>(
+    // the CSR canon ( the lib 's re-face ) : the block->sites and the
+    // site->args rows arrive as the lib 's own forest shape ( the
+    // per-round pack rides build_fn -- the refresh channel )
+    const mjz::graph_ns::opt_ns::hoist_result_t HR =
+        mjz::graph_ns::opt_ns::run_hoist_rounds<V>(
             row, h, pre, inL, build_fn, apply_fn, 10, A.ib, A.ie,
-            sites_of_block, sargs, eligible);
+            sites_f, args_f, eligible);
     changed_any |= (HR.rounds != 0);
   }
   return changed_any;

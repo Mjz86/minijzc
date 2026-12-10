@@ -163,18 +163,18 @@ constexpr void us_false_region(const Fn &fn, const LoopScan &S, UsCtx &U) {
     }
   }
   // THE S70 FLIP : the defs-in-region mask is the LIB 's (
-  // opt_ns::census_ns::calculate_defs_in_region_mask ) -- the census
+  // opt_ns::calculate_defs_in_region_mask ) -- the census
   // the LoopScan already holds , the region mask the false-region
   // walk just built . the old three-line hand roll is this mask .
   // THE TYPE BRIDGE : uintlen_t census -> the uint32 tables ( the
   // narrowing copy is the pass 's own )
-  const opt_ns::census_ns::census_t C{
+  const opt_ns::census_t C{
       std::vector<uintlen_t>(S.defi.begin(), S.defi.end()),
       std::vector<uintlen_t>(S.defb.begin(), S.defb.end()),
       {},
       {}};
   const std::vector<char> ld =
-      opt_ns::census_ns::calculate_defs_in_region_mask<V>(C, U.inL);
+      opt_ns::calculate_defs_in_region_mask<V>(C, U.inL);
   U.loopdef.assign(ld.size(), 0);
   for (uint32_t v = 0; v < ld.size(); ++v)
     U.loopdef[v] = ld[v];

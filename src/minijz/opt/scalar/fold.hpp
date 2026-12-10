@@ -55,7 +55,7 @@
 constexpr bool opt_constprop(Fn &fn, OptStats &os, bool is_main = false) {
   FoldCtx S = fold_ctx(fn, os); // def-index once + the per-round tables
   // THE fix_ns FLIP : the 12-round loop is the lib's bounded-round
-  // fixpoint driver ( opt_ns::fix_ns::run_fixpoint -- the s68 batch 's
+  // fixpoint driver ( opt_ns::run_fixpoint -- the s68 batch 's
   // kernel ) . the discipline is the fold 's own and the kernel states
   // it once : the step is one full round ( the table rebuild rides
   // fold_round 's own head -- fold_reset_tables -- the kernel 's plain
@@ -64,8 +64,8 @@ constexpr bool opt_constprop(Fn &fn, OptStats &os, bool is_main = false) {
   // driver 's own changed_any ; the round count is NOT observable
   // here ( the pass reports only the boolean , the pipeline 's
   // os.iters counts its own ) .
-  const mjz::opt_ns::fix_ns::fix_result_t R =
-      mjz::opt_ns::fix_ns::run_fixpoint<V>(
+  const mjz::graph_ns::opt_ns::fix_result_t R =
+      mjz::graph_ns::opt_ns::run_fixpoint<V>(
           [&](uintlen_t) noexcept { return fold_round(S, is_main); }, 12);
   (void)R; // the rounds/sweeps tallies are the kernel 's own
   return R.changed_any;

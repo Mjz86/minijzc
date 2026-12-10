@@ -314,84 +314,9 @@ static void fz_forests(std::mt19937_64 &rng, KzRec &R) {
       eq = (r[j] == want[e][j]);
     R.ok(eq, "inv forest: transpose rows, ascending source order");
   }
-  // the UNIVERSE transpose: non-square relations, ascending source order
-  const ulen uni = 1 + kz_pick(rng, 9);
-  std::vector<std::vector<ulen>> rws;
-  for (ulen v = 0; v < n; ++v) {
-    std::vector<ulen> row{};
-    const int k = int(kz_pick(rng, 3));
-    for (int j = 0; j < k; ++j)
-      row.push_back(kz_pick(rng, uni)); // entries may pass the row count
-    rws.push_back(row);
-  }
-  std::vector<std::vector<ulen>> wuni(uni);
-  for (ulen v = 0; v < n; ++v)
-    for (ulen e : rws[v])
-      wuni[e].push_back(v); // ascending by construction
-  auto u = gns::make_basic_inv_forest_universe<V>(rws, uni);
-  for (ulen e = 0; e < uni; ++e) {
-    auto r = u.range()[e];
-    bool eq = ulen(r.size()) == wuni[e].size();
-    for (ulen j = 0; j < wuni[e].size() && eq; ++j)
-      eq = (r[j] == wuni[e][j]);
-    R.ok(eq, "universe: transpose over the entry space, ascending rows");
-  }
-  // the GRAPH-TAKING mapping layer: hand the forest, get the inverse
-  // WITH the edge map (the mirror of the members upstream recently
-  // added). The bijection is a permutation; the fix branch's default map
-  // is EDGE-INDEXED (bij[edge] = the inverse slot that edge owns) and the
-  // forest matches the historical member (which fills forward, ascending
-  // now); forward matches the ascending discipline; duplicates are
-  // deterministic (the i-th repeated edge owns the i-th dup slot)
-  {
-    auto [inv, bij] = gns::make_inv_edges_bijection<V>(f);
-    const auto memb = gns::make_basic_inv_forest<V>(rows);
-    bool same = inv.nodes_index == memb.nodes_index && inv.edges == memb.edges;
-    R.ok(same, "graph-inv: backward forest == the historical member's");
-    std::vector<char> seen(f.edges.size(), 0);
-    bool perm = bij.size() == f.edges.size();
-    for (ulen i = 0; i < bij.size(); ++i)
-      if (bij[i] < f.edges.size() && !seen[bij[i]])
-        seen[bij[i]] = 1;
-      else
-        perm = false;
-    R.ok(perm, "graph-inv: the bijection is a permutation of the edges");
-    bool consistent = true;
-    for (ulen i = 0; i < bij.size(); ++i)
-      consistent &= inv.edges[bij[i]] == f.get_edge_from(i);
-    R.ok(consistent, "graph-inv: edge i's slot carries its source row");
-    auto [invf, bijf] = gns::make_finv_edges_bijection<V>(f);
-    auto wf = gns::make_basic_inv_forest_universe<V>(rows, n);
-    R.ok(invf.nodes_index == wf.nodes_index && invf.edges == wf.edges,
-         "graph-inv: forward forest == the ascending discipline");
-    // the flat payloads: payload[i] rides edge i, lands in its target's
-    // row in source-ascending order -- the spelled-out reference
-    std::vector<ulen> payloads(f.edges.size(), 0);
-    for (ulen i = 0; i < f.edges.size(); ++i)
-      payloads[i] = 5 * i + 1;
-    auto invd_ret = gns::make_finv_edges_data_bijection<V>(f, payloads);
-    auto &invd = invd_ret.first;
-    auto &dd = invd_ret.second.first;
-    auto &bijd = invd_ret.second.second;
-    R.ok(invd.nodes_index == invf.nodes_index && invd.edges == invf.edges,
-         "graph-inv: the data sibling lands the same forest");
-    bool bijeq = true;
-    for (ulen i = 0; i < bijd.size(); ++i)
-      bijeq &= bijd[i] == bijf[i];
-    R.ok(bijeq, "graph-inv: the data sibling's map matches the plain one");
-    std::vector<std::vector<ulen>> wpay(n);
-    for (ulen b = 0; b < n; ++b)
-      for (ulen j = 0; j < rows[b].size(); ++j)
-        wpay[rows[b][j]].push_back(payloads[f.nodes_index[b] + j]);
-    bool pay = true;
-    for (ulen e = 0; e < n && pay; ++e) {
-      auto r = invd.range()[e];
-      pay &= ulen(r.size()) == wpay[e].size();
-      for (ulen j = 0; j < wpay[e].size() && pay; ++j)
-        pay &= dd[invd.nodes_index[e] + j] == wpay[e][j];
-    }
-    R.ok(pay, "graph-inv: payload rows match the spelled-out reference");
-  }
+  // ( the universe transpose + the graph-taking mapping layer retired
+  //   with the sixteen-axis inverse family -- the canonical members are
+  //   csr.hpp 's own , covered by the String lib 's s45 fuzz rounds )
 }
 
 // ---------------------------------------------------------------------------
@@ -1248,16 +1173,18 @@ static void fz_sccp(std::mt19937_64 &rng, KzRec &R) {
     lat0[v] = sccp_od_v;
   }
   // ---- the engine ----
+  // the CSR canon ( the lib 's re-face ) : the three row families
+  // pack into the lib 's own forest shape
   opt_ns::sccp_engine_t<V> E{};
-  E.succs = succs;
-  E.sites_of_block = sob;
+  E.succs = gns::make_basic_forest<V>(succs);
+  E.sites_of_block = gns::make_basic_forest<V>(sob);
   E.sites = sites;
   E.phi_block = phi_block;
   E.phi_entry_dst = phi_dst;
   E.phi_entry_pred = phi_epred;
   E.phi_entry_arg = phi_earg;
   E.phi_entry_begin = phi_ebegin;
-  E.uses = uses;
+  E.uses = gns::make_basic_forest<V>(uses);
   E.entry_block = 0;
   E.lat = lat0;
   E.cval = cv0;
@@ -1687,7 +1614,11 @@ static void fz_splice(std::mt19937_64 &rng, KzRec &R) {
   for (ulen b = 0; b < nb; ++b)
     has_phi[b] = kz_chance(rng, 30) ? 1 : 0;
   const ulen ent = kz_pick(rng, nb);
-  auto plan = opt_ns::calculate_splice_plan(succs, preds, ent, has_phi);
+  // the CSR canon ( the lib 's re-face ) : both relations arrive as
+  // the lib 's own forest rows
+  auto plan = opt_ns::calculate_splice_plan<V>(
+      gns::make_basic_forest<V>(succs), gns::make_basic_forest<V>(preds), ent,
+      has_phi);
   // replica of the greedy (same rekeying discipline)
   std::vector<ulen> wabs(nb, opt_ns::none_v), wmer(nb, opt_ns::none_v);
   auto preds2 = preds;
@@ -1843,8 +1774,8 @@ static void fz_inv(std::mt19937_64 &rng, KzRec &R) {
       loop_row.push_back(b);
   const ulen preh = kz_pick(rng, nb);
   auto pick = opt_ns::calculate_first_invariant_site<V>(
-      loop_row, header, preh, in_loop, def_block, cmask, db, de, sob, sargs,
-      elig);
+      loop_row, header, preh, in_loop, def_block, cmask, db, de,
+      gns::make_basic_forest<V>(sob), gns::make_basic_forest<V>(sargs), elig);
   // reference: the header first, then the member row; eligible sites in
   // row order; invariant = absent / const / outside-def-dominating-pre
   auto inv_var = [&](ulen v) {
@@ -2368,8 +2299,9 @@ static void fz_needs(std::mt19937_64 &rng, KzRec &R) {
     reads.push_back({rr, kz_pick(rng, 6)});
   }
   std::vector<std::vector<char>> need{};
-  std::vector<std::vector<ulen>> bvals{};
+  gns::treversal_result_t<V> bvals{};
   opt_ns::calculate_route_needs<V>(2, 8, plan, reads, need, bvals);
+  auto bval_rows = bvals.range();
   // the replica: the same stack DFS, independently coded ( over the
   // same flat rows the plan carries )
   std::vector<std::vector<char>> wneed(2, std::vector<char>(8, 0));
@@ -2396,7 +2328,14 @@ static void fz_needs(std::mt19937_64 &rng, KzRec &R) {
     }
   }
   R.ok(need == wneed, "needs: the closure matches its replica");
-  R.ok(bvals == wbvals, "needs: born-site values in first-appearance order");
+  bool bveq = true;
+  for (ulen k = 0; k < nsite; ++k) {
+    bveq &= ulen(std::ranges::size(bval_rows[k])) == wbvals[k].size();
+    ulen j = 0;
+    for (ulen v : bval_rows[k])
+      bveq &= (v == wbvals[k][j++]);
+  }
+  R.ok(bveq, "needs: born-site values in first-appearance order");
 }
 
 // ---------------------------------------------------------------------------
@@ -2600,7 +2539,7 @@ static void fz_mem(std::mt19937_64 &rng, KzRec &R) {
 // 24. opt.iv: the interval lattice vs its math (+ the algebra)
 // ---------------------------------------------------------------------------
 static void fz_iv(std::mt19937_64 &rng, KzRec &R) {
-  using opt_ns::iv_ns::iv_t;
+  using opt_ns::iv_t;
   auto rnd_iv = [&]() {
     iv_t x{};
     x.bot = kz_chance(rng, 15);
@@ -2626,7 +2565,7 @@ static void fz_iv(std::mt19937_64 &rng, KzRec &R) {
   };
   // join = hull
   {
-    iv_t j = opt_ns::iv_ns::iv_join(a, b);
+    iv_t j = opt_ns::iv_join(a, b);
     // the kernel's exact shape: a.bot returns b, b.bot returns a (so
     // both-bot carries b's bounds), else the hull
     iv_t w = b;
@@ -2639,16 +2578,16 @@ static void fz_iv(std::mt19937_64 &rng, KzRec &R) {
   }
   // join commutes up to both-bot representation; hulls associate ditto
   {
-    iv_t ab = opt_ns::iv_ns::iv_join(a, b), ba = opt_ns::iv_ns::iv_join(b, a);
+    iv_t ab = opt_ns::iv_join(a, b), ba = opt_ns::iv_join(b, a);
     R.ok(iv_same(ab, ba), "iv: join commutes");
-    iv_t l = opt_ns::iv_ns::iv_join(opt_ns::iv_ns::iv_join(a, b), c);
-    iv_t r2 = opt_ns::iv_ns::iv_join(a, opt_ns::iv_ns::iv_join(b, c));
+    iv_t l = opt_ns::iv_join(opt_ns::iv_join(a, b), c);
+    iv_t r2 = opt_ns::iv_join(a, opt_ns::iv_join(b, c));
     R.ok(iv_same(l, r2), "iv: join associates");
   }
   // narrow = the tighter sound intersect, kept only when non-empty
   {
     iv_t old = a, keep = a;
-    opt_ns::iv_ns::iv_narrow(old, b);
+    opt_ns::iv_narrow(old, b);
     if (!a.bot && !b.bot) {
       const int64_t lo = b.lo > a.lo ? b.lo : a.lo;
       const int64_t hi = b.hi < a.hi ? b.hi : a.hi;
@@ -2661,12 +2600,12 @@ static void fz_iv(std::mt19937_64 &rng, KzRec &R) {
   // the trap predicates
   {
     const iv_t x = rnd_iv();
-    R.ok(opt_ns::iv_ns::iv_excludes_zero(x) == (x.bot || x.hi < 0 || x.lo > 0),
+    R.ok(opt_ns::iv_excludes_zero(x) == (x.bot || x.hi < 0 || x.lo > 0),
          "iv: excludes-zero");
-    R.ok(opt_ns::iv_ns::iv_excludes_minus1(x) ==
+    R.ok(opt_ns::iv_excludes_minus1(x) ==
              (x.bot || x.hi < -1 || x.lo > -1),
          "iv: excludes-minus-one");
-    R.ok(opt_ns::iv_ns::iv_excludes_min(x) == (x.bot || x.lo > INT64_MIN),
+    R.ok(opt_ns::iv_excludes_min(x) == (x.bot || x.lo > INT64_MIN),
          "iv: excludes-min");
   }
 }
@@ -2677,7 +2616,7 @@ static void fz_iv(std::mt19937_64 &rng, KzRec &R) {
 //     contain every value a feasible path carries, post-narrowing too)
 // ---------------------------------------------------------------------------
 static void fz_ai(std::mt19937_64 &rng, KzRec &R) {
-  using opt_ns::iv_ns::iv_t;
+  using opt_ns::iv_t;
   const ulen nb = 2 + kz_pick(rng, 5);
   // a consistent CFG: succs then preds. The entry block is a PURE
   // entry (no in-edges): entry_top re-asserts the seed state at every
@@ -2743,7 +2682,7 @@ static void fz_ai(std::mt19937_64 &rng, KzRec &R) {
         if (st[0].hi < st[0].lo) // overflow paranoia: stay sound
           st[0].hi = INT64_MAX;
       }
-      st[1] = opt_ns::iv_ns::iv_join(st[1], iv_t{(*ja)[b], (*jb)[b], false});
+      st[1] = opt_ns::iv_join(st[1], iv_t{(*ja)[b], (*jb)[b], false});
     }
   };
   // TWO solve passes per seed:
@@ -2761,7 +2700,7 @@ static void fz_ai(std::mt19937_64 &rng, KzRec &R) {
                             const std::vector<std::vector<char>> &marks,
                             const std::vector<int64_t> &step_v) {
     const CB cb{c, &step_v, &ja, &jb, &rl, &rh, &marks};
-    auto Res = opt_ns::ai_ns::solve_forward<V>(
+    auto Res = opt_ns::solve_forward<V>(
         nb, 2, preds, widen, 0, plain_cap, widen_cap, narrow, cb);
     R.ok(Res.entry.size() == nb * 2, "ai: entry table shape");
     if (require_converged)
@@ -3133,9 +3072,10 @@ static void fz_liveness(std::mt19937_64 &rng, KzRec &R) {
         wedge(d, u); // entry defs are pairwise, always
     }
   for (ulen a = 0; a < nv; ++a) {
-    R.ok(adj[a].size() == ulen(std::count(want[a].begin(), want[a].end(), 1)),
+    R.ok(ulen(std::ranges::size(adj.range()[a])) ==
+             ulen(std::count(want[a].begin(), want[a].end(), 1)),
          "liveness: interference degree matches the enumeration");
-    for (ulen b : adj[a]) {
+    for (ulen b : adj.range()[a]) {
       R.ok(b < nv && want[a][b], "liveness: interference edge is wanted");
       R.ok(b != a, "liveness: no self loops");
     }
@@ -3445,7 +3385,7 @@ static const KzFn KZ_FNS[] = {
     fz_split,    fz_reach,   fz_splice, fz_inv,        fz_ren,       fz_trivphi,
     fz_shape,    fz_exits,   fz_route,  fz_needs,      fz_alias,     fz_mem,
     fz_iv,       fz_ai,      fz_key,    fz_leak,       fz_ipa,       fz_equi,
-    fz_liveness, fz_trace,   fz_escape, fz_dse,        fz_invfam,    fz_scc,
+    fz_liveness, fz_trace,   fz_escape, fz_dse,        fz_scc,
     fz_seq,      fz_dsu,     fz_search, fz_dij,        fz_flow,      fz_stcut,
     fz_mcf,      fz_gcut,    fz_dgcut,  fz_maxcut,     fz_gh,        fz_mst,
     fz_match,    fz_blossom, fz_bic,    fz_kcore,      fz_euler,     fz_tr,
