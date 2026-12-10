@@ -27,6 +27,19 @@ Read SUMMARY.md (same zip root) first. The repos at session close:
   TU compiles HEADER-ONLY (no MJZ_MULTI_CPP — the umbrella
   defines everything inline, exactly the cmake face).
 
+## The vendor sync ( this round )
+
+* The upstream e7b88a6 absorbed ( the author's AES-round vendor-sync
+  notes ) -- merged clean with our local rounds. OUR vendored
+  mjz_lib now mirrors the String fix branch @ 0a90f1d ( the u128
+  block&ret face : the two cipher faces take the block as
+  uintN_t<version_v,128> and answer a u128 -- upstream's own sync
+  sat at the u256 AES-round state ; ours is the byte-identical
+  mirror of String's mjz_lib , the author's anchor moves to his
+  next re-land ) . gates on the synced vendor : units 6495/0 ,
+  demo 206/0 , selftest 208/0 , --fuzz=100 window 0 mismatches ,
+  --fuzz-kernels=8000 clean .
+
 ## The standing protocol
 
 * Every session: fetch origin on both repos; if upstream moved,
