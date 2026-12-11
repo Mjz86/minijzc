@@ -71,9 +71,12 @@ int minijz_app_main(Cli C) {
   if (C.fuzz > 0 || C.selftest) {
     if (C.selftest && C.fuzz_native <= 0)
       C.fuzz_native = 6; // native gate
+    if (C.selftest && C.fuzz_c_emitter <= 0)
+      C.fuzz_c_emitter = 4; // the both-faces C-emitter gate
     long jobs = C.fuzz_jobs > 0 ? C.fuzz_jobs : default_fuzz_jobs(C.selftest);
     run_fuzz(C.selftest ? 200 : C.fuzz, C.cc, C.fuzz_native, C.out_dir,
-             C.fuzz_from, C.fuzz_random, C.mjz_fuzz_dumps, jobs);
+             C.fuzz_from, C.fuzz_random, C.mjz_fuzz_dumps, jobs,
+             C.fuzz_c_emitter);
   }
   // the component fuzzer: every generic kernel vs its reference, with
   // its own seed space (no fixture coupling to the program fuzzer)
@@ -198,7 +201,8 @@ int minijz_app_main(Cli C) {
     } else {
       if (C.emit_c || C.emit_exe) { // exe builds from the emitted C
         std::string p = C.out_dir + "/" + stem + ".c";
-        write_file(p, emit_c(fns_of(P, 2), P.fn_names, P.src));
+        write_file(p, emit_c(fns_of(P, 2), P.fn_names, P.src,
+                             C.emit_c_plain));
         if (!C.quiet && C.emit_c)
           std::printf("wrote %s\n", p.c_str());
       }

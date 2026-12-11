@@ -37,6 +37,24 @@ b12 's shape -- Ghidra duplicates it too ) ; the duplicated s-active
 tests are taildup 's own artifact ( two tests of the same predicate ,
 exactly like Ghidra 's output ) .
 
+## The CLI round ( 2026-12-11 , 624b91c 's ask )
+
+Delivered the two CLI options : ` --emit=c-plain ` ( the flat
+pre-structuring .c face -- emit_c 's new plain parameter bypasses
+walk_structured , the grammar gained c-plain , both artifact writes
+thread the flag ) and ` --fuzz-c-emitter[=K] ` ( the differential
+fuzz of the C emitter : both faces emitted , built at -O0/-O2 , run
+on the tape , byte-compared against the oracle -- structured-only
+failures pin structurer bugs , both-face failures pin plan bugs ;
+repros auto-save like the native gate ; the selftest carries K=4 ) .
+798e060 's Ghidra-O3 note logged as the next direction ( the O3
+output 's clean maxalt tests = the coalesced phi copies -- the
+regalloc coalescing and the emitter 's region duplication are the
+two levers ) . Gates : units 6495/0 , selftest 208/0 , demo 206/0 ,
+the fuzz windows clean , --fuzz=30 --fuzz-c-emitter=30 ( 120
+face-builds ) 0 failures , the combined strong gate ( native 100 +
+c-emitter 100 on random configs ) 0 failures .
+
 ## The vendor re-sync round ( 2026-12-11 , the short round )
 
 The ask: pull both repos and test the new AES. Upstream ( the

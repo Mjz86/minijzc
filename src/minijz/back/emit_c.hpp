@@ -50,16 +50,20 @@
 // location comments: every emitted statement group carries the line:col of
 // the AST token that produced it ("a rough idea of what happens where").
 // Empty src = no annotations.
+// plain ( --emit=c-plain ): the FLAT pre-structuring face verbatim --
+// labels + gotos, no constructs; the differential partner of the
+// structured walk ( --fuzz-c-emitter builds and runs both faces and
+// byte-compares each against the oracle ) .
 #ifdef MJZ_MULTI_CPP
 // defined in tu/backends.cpp (via emit_c_impl.hpp)
 std::string emit_c(const std::vector<Fn> &fns,
                    const std::vector<std::string_view> &names,
-                   std::string_view src = {});
+                   std::string_view src = {}, bool plain = false);
 #else
 // runtime-only (the codegen builds strings); the header-only build still
 // compiles it exactly once — one TU per binary includes the umbrella
 std::string emit_c(const std::vector<Fn> &fns,
                    const std::vector<std::string_view> &names,
-                   std::string_view src = {});
+                   std::string_view src = {}, bool plain = false);
 #include "emit_c_impl.hpp"
 #endif

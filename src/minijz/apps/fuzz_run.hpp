@@ -43,6 +43,7 @@
 struct FuzzStats {
   long cases{}, timeouts{}, traps{}, licm_hoists{}, dce_instrs{}, phis{};
   long arr_progs{}, in_progs{}, native_checked{};
+  long c_emit_checked{}; // both C faces built+run (--fuzz-c-emitter)
   long fn_progs{}, inlined_total{}, unrolled_total{};
   long brk_progs{}, lifted{}, dead_stores{}, gensims{}, traps_killed{};
   long bkpt_progs{}, bkpts{}; // observation-point vocabulary (new seeds)
@@ -73,6 +74,7 @@ static void fuzz_stats_add(FuzzStats &a, const FuzzStats &b) {
   a.arr_progs += b.arr_progs;
   a.in_progs += b.in_progs;
   a.native_checked += b.native_checked;
+  a.c_emit_checked += b.c_emit_checked;
   a.fn_progs += b.fn_progs;
   a.inlined_total += b.inlined_total;
   a.unrolled_total += b.unrolled_total;
@@ -153,6 +155,7 @@ struct FuzzCtx {
   std::atomic<long> done{0};
   std::atomic<long> mismatches{0};
   std::atomic<long> native_left{0};
+  std::atomic<long> c_emitter_left{0};
   // in-flight bookkeeping for the stall watchdog: worker id -> seed (0: idle)
   enum { MAX_WORKERS = 64 };
   std::atomic<long> inflight[MAX_WORKERS]{};
@@ -524,6 +527,89 @@ static bool fuzz_one(long seed, FuzzCtx &ctx, FuzzStats &F) {
       F.native_checked++;
     }
   }
+  // --- the C-emitter differential (--fuzz-c-emitter): BOTH faces of the
+  // C backend for the same seed -- the structured body and the flat
+  // --emit=c-plain one -- each built and run at the native levels and
+  // byte-compared against the oracle. The faces are differential
+  // partners: a construct the structurer shapes wrong fails the
+  // structured face only, a plan bug (layout/immediates/fusion) fails
+  // both -- exactly the split that pins whose bug it is.
+  if (ctx.c_emitter_left.load(std::memory_order_relaxed) > 0 &&
+      !ctx.cc.empty() && !oracle.timeout) {
+    bool won = false;
+    long nb = ctx.c_emitter_left.load(std::memory_order_acquire);
+    while (nb > 0)
+      if (ctx.c_emitter_left.compare_exchange_weak(nb, nb - 1,
+                                                   std::memory_order_acquire)) {
+        won = true;
+        break;
+      }
+    if (won) {
+      std::string stem = ctx.ndir + "/fz" + std::to_string(seed);
+      std::string tape = stem + ".in";
+      {
+        std::string t{};
+        for (val_t v : g.ins)
+          t += std::to_string(v) + "\n";
+        write_file(tape, t);
+      }
+      write_file(stem + ".sc.c",
+                 emit_c(fns_of(P, 2), P.fn_names, P.src, false));
+      write_file(stem + ".pc.c",
+                 emit_c(fns_of(P, 2), P.fn_names, P.src, true));
+      std::string ref_text = text_of(oracle);
+      const char *faces[2] = {"sc", "pc"}; // structured / plain
+      for (int fi = 0; fi < 2; ++fi)
+        for (const char *lvl : {"0", "2"}) {
+          std::string srcp = stem + "." + faces[fi] + ".c";
+          std::string exe = stem + "." + faces[fi] + ".O" + lvl + ".exe";
+          std::string build = mjz_timeout(60, ctx.cc + " -w -O" + lvl + " " +
+                                                  srcp + " -o " + exe);
+          if (std::system(build.c_str()) != 0) {
+            std::lock_guard<std::mutex> lk(ctx.mu);
+            std::printf("C-EMITTER BUILD FAILED seed %ld (face %s -O%s)\n",
+                        seed, faces[fi], lvl);
+            {
+              std::string stem2 =
+                  ctx.out_dir + "/fuzz_fail_" + std::to_string(seed);
+              write_file(stem2 + ".mjz", src);
+              write_file(stem2 + ".flags",
+                         "# repro: ./minijz " + stem2 + ".mjz --stdin=" +
+                             stem2 + ".in " + describe_cfg(cfg) + "\n");
+              std::string t2{};
+              for (val_t v : g.ins)
+                t2 += std::to_string(v) + "\n";
+              write_file(stem2 + ".in", t2);
+              std::printf("saved   : %s.mjz / .flags / .in\n", stem2.c_str());
+            }
+            ++g_checks;
+            ++g_fails;
+            ctx.mismatches.fetch_add(1);
+            std::fflush(stdout);
+            continue;
+          }
+          std::string cap = stem + ".out";
+          std::string out_text{};
+          int rc = run_capture(mjz_timeout(20, exe), out_text, cap, tape);
+          bool timed_out = (rc != 0 && ((((unsigned)rc >> 8) == 124 ||
+                                        ((unsigned)rc >> 8) == 137)));
+          if (timed_out)
+            out_text += "TIMEOUT\n";
+          if (out_text != ref_text) {
+            std::lock_guard<std::mutex> lk(ctx.mu);
+            ctx.mismatches.fetch_add(1);
+            std::printf("C-EMITTER MISMATCH seed %ld (face %s -O%s)\nsource:\n%s\n"
+                        "expected: %s\ngot     : %s\n",
+                        seed, faces[fi], lvl, src.c_str(), ref_text.c_str(),
+                        out_text.c_str());
+            ++g_checks;
+            ++g_fails;
+            std::fflush(stdout);
+          }
+        }
+      F.c_emit_checked++;
+    }
+  }
   // live progress: a single seed must never be silent for long. This is
   // the fix for "--fuzz=1000 seems to not halt": the run now reports
   // continuously, and any seed slower than 5s is named on stderr.
@@ -556,7 +642,8 @@ static void fuzz_report(const FuzzStats &F, long mismatches, long jobs,
       "dead-args: %ld | fnspec: %ld | icf: %ld | "
       "jthreads: %ld | argpromos: %ld | gvns: %ld | unswitches: %ld | "
       "lsimps: %ld | taildups: %ld | rotations: %ld | "
-      "native-checked (C+asm x -O0/-O2): %ld\n"
+      "native-checked (C+asm x -O0/-O2): %ld | "
+      "c-emitter-checked (structured+plain x -O0/-O2): %ld\n"
       "  vocabulary: w/ div/mod: %ld | w/ 2-D arrays: %ld | "
       "w/ array params: %ld | w/ breakpoints: %ld (%ld pts) | "
       "w/ shadow merges: %ld (%ld pairs) | w/ unswitch bait: %ld (%ld loops) | "
@@ -571,7 +658,8 @@ static void fuzz_report(const FuzzStats &F, long mismatches, long jobs,
       F.scctco_total, F.scctco_fold_total, F.sccp_consts, F.sccp_brs, F.ld_fwds,
       F.ld_cses, F.rangecmps, F.cmpfacts, F.callcses, F.deadargs, F.fnspecs,
       F.icf, F.jthreads, F.argpromos, F.gvns, F.unswitches, F.lsimps,
-      F.taildups, F.rotations, F.native_checked, F.div_progs, F.mat_progs,
+      F.taildups, F.rotations, F.native_checked, F.c_emit_checked,
+      F.div_progs, F.mat_progs,
       F.aparam_progs, F.bkpt_progs, F.bkpts, F.gvn_progs, F.gvn_baits,
       F.unsw_progs, F.unsw_baits, F.cc_progs, F.cc_baits, F.bif_progs,
       F.bif_baits, F.td_progs, F.td_baits, F.rt_progs, F.rt_baits, F.rot_progs,
@@ -580,9 +668,8 @@ static void fuzz_report(const FuzzStats &F, long mismatches, long jobs,
 }
 
 void run_fuzz(long n, const std::string &cc_in, long fuzz_native,
-              const std::string &out_dir, long from = 1,
-              bool random_configs = false, bool mjz_fuzz_dumps = false,
-              long jobs = 1) {
+              const std::string &out_dir, long from, bool random_configs,
+              bool mjz_fuzz_dumps, long jobs, long fuzz_c_emitter) {
   const auto t0 = std::chrono::steady_clock::now();
   std::printf("=== differential fuzz: oracle vs SSA vs optimized vs destroyed "
               "vs VM (rotating -O configs%s) ===\n",
@@ -598,7 +685,8 @@ void run_fuzz(long n, const std::string &cc_in, long fuzz_native,
   ctx.jobs = jobs < 1 ? 1 : jobs;
   ctx.next_seed.store(from);
   ctx.native_left.store(fuzz_native);
-  if (fuzz_native > 0 && !ctx.cc.empty()) {
+  ctx.c_emitter_left.store(fuzz_c_emitter);
+  if ((fuzz_native > 0 || fuzz_c_emitter > 0) && !ctx.cc.empty()) {
     ctx.ndir = out_dir + "/fuzz_native";
     // portable mkdir -p (cmd.exe has no -p; C++ filesystem has both)
     std::error_code ec{};

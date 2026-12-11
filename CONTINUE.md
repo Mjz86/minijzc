@@ -76,6 +76,53 @@
   predicate , exactly like Ghidra 's output ) ; the cross-edge gotos
   into the first maxalt diamond 's arms ( L44 -> L19 ) .
 
+## The CLI round ( this round , 2026-12-11 -- 624b91c 's ask + 798e060 's note )
+
+* 624b91c asked for the command line option to emit plain
+  unstructured C and the option to create and fuzz test the C
+  emitter . DELIVERED :
+  - ` --emit=c-plain ` -- the .c artifact in the FLAT
+    pre-structuring spelling ( labels + gotos , the structurer
+    bypassed ) : emit_c gained the ` plain ` face ( emit_c_fn skips
+    walk_structured and runs the flat emitter verbatim ) , the CLI
+    grammar ( c , c-plain , asm , bc , exe ) , both artifact writes
+    ( the --emit path and the --run matrix ) . the collatz : 34
+    gotos / 32 labels / no constructs ( the structured face : 22 /
+    20 / 16 braces ) .
+  - ` --fuzz-c-emitter[=K] ` ( bare = 20 ) -- the differential fuzz
+    of the C emitter itself : for the first K fuzz programs , BOTH
+    faces are emitted ( fz<seed>.sc.c + fz<seed>.pc.c ) , built at
+    -O0 and -O2 , run on the seed 's tape , and byte-compared
+    against the oracle -- the faces are differential partners ( a
+    misshaped construct fails the structured face only , a plan bug
+    fails both -- exactly the split that pins whose bug it is ) .
+    failures auto-save the repro ( fuzz_fail_<seed>.mjz / .flags /
+    .in ) like the native gate . the selftest now carries K=4 of it
+    ( next to the native gate 's 6 ) .
+  - TWO of my own bugs on the way ( the sweep 's first draft ) : the
+    .sc/.pc artifact extensions are not C to the driver ( ld read
+    them as linker scripts -- the faces now spell .sc.c/.pc.c ) and
+    the tape was never written ( every face mismatched on empty
+    stdin ) -- both caught by the mode 's own first run .
+* 798e060 's note ( " idk how gcc+ghidra O3 produced so much less
+  gotoes " ) -- the answer logged as the next round 's direction :
+  the O3 dump 's maxalt tests carry NO copy chains ( ` if ( max < v
+  ) { max = v ; } ` clean ) because gcc-O3 COALESCES the
+  phi-resolution copies away -- our destroy phase materializes 76
+  copies ( 5 fused ) and the emitter prints them as arm text . the
+  two levers : ( 1 ) the coalescing in regalloc ( the phi copies
+  with equal-value sources are the same class the copy-fuser eats ,
+  the taildup 'd chains are the leftover ) ; ( 2 ) region
+  duplication in the emitter for the fused even/odd + maxalt
+  diamonds ( the shared join pair , Ghidra duplicates it too ) .
+* THE GATES ( the CLI round ) : units 6495/0 , selftest 208/0 ( the
+  selftest now rides the c-emitter gate ) , demo 206/0 ,
+  --fuzz=100 0 , --fuzz=100 --fuzz-cfg=random 0 , --fuzz-kernels=8000
+  clean , --fuzz=30 --fuzz-c-emitter=30 ( 120 face-builds ) 0 ,
+  THE COMBINED STRONG GATE --fuzz=100 --fuzz-from=601
+  --fuzz-native=100 --fuzz-c-emitter=100 --fuzz-cfg=random 0
+  failures .
+
 ## The vendor re-sync ( this round , 2026-12-11 )
 
 * The author landed the vendor-sync + absorption rounds himself

@@ -29,6 +29,7 @@ struct Cli {
   std::vector<std::string> native_O{"0"};
   std::string exe_name{}; // -o NAME: name of the --emit=exe executable
   bool emit_c{false}, emit_asm{false}, emit_bc{false}, emit_exe{false};
+  bool emit_c_plain{false}; // --emit=c-plain: the flat face (labels+gotos)
   bool reg_audit{false}; // --reg-audit: the x86-64 register-allocation table
   bool do_run{false}, no_opt{false}, print_ir{false}, print_bc{false};
   long opt_diff_fn{-1}; // --opt-diff[=FN[:PASS]]: per-pass unified IR
@@ -48,6 +49,7 @@ struct Cli {
   unsigned repeats{3};
   uint64_t steps{200000000ull};
   long fuzz{0}, fuzz_native{0}, fuzz_from{1};
+  long fuzz_c_emitter{0}; // --fuzz-c-emitter[=K]: both C faces vs oracle
   long fuzz_jobs{0};                // --fuzz-jobs=N: parallel fuzz workers
                                     // (0 = auto: selftest serial, else cores)
   bool fuzz_random{false};          // --fuzz-cfg=random: random pass configs
@@ -79,6 +81,13 @@ static void usage() {
       "  --fuzz-native[=K] additionally build & run C+asm at -O0/-O2 for the\n"
       "                    first K fuzz programs (slow; proves the emitted\n"
       "                    code byte-for-byte against the oracle)\n"
+      "  --fuzz-c-emitter[=K] additionally emit BOTH C faces (the structured\n"
+      "                    body AND --emit=c-plain) for the first K fuzz\n"
+      "                    programs, build & run each at -O0/-O2, and\n"
+      "                    byte-compare against the oracle -- the two\n"
+      "                    emitter faces are differential partners (a\n"
+      "                    misshaped construct fails the structured face\n"
+      "                    only; a plan bug fails both) (default 20)\n"
       "  --fuzz-cfg=random fuzz with an extra random pass configuration per\n"
       "                    seed (1..4 passes disabled, random tier): exposes\n"
       "                    pass-interaction bugs the fixed rotation misses;\n"
@@ -115,6 +124,10 @@ static void usage() {
       "                    print a timing table (uses the native compiler "
       "below)\n"
       "  --emit=c,asm,bc   write backend files (.c / .s / .mbc + .mbc.lst)\n"
+      "  --emit=c-plain    the .c in the FLAT pre-structuring spelling\n"
+      "                    (labels + gotos, no constructs -- the structurer\n"
+      "                    bypassed; the differential partner of the\n"
+      "                    structured body)\n"
       "  --reg-audit      print the register-allocation audit table (the\n"
       "                    SAME chordal-coloring plan the x86-64 codegen\n"
       "                    gets: per fn — vregs housed in rbx/r12-r15,\n"
@@ -280,6 +293,11 @@ static bool parse_cli(const mjz::cmdline_ns::main_args_t &args, Cli &C) {
     else if (auto v = val("--fuzz-native=")) {
       if (!num(*v, C.fuzz_native))
         return false;
+    } else if (a == "--fuzz-c-emitter")
+      C.fuzz_c_emitter = 20;
+    else if (auto v = val("--fuzz-c-emitter=")) {
+      if (!num(*v, C.fuzz_c_emitter))
+        return false;
     } else if (a == "--fuzz-cfg=random" || a == "--fuzz-random")
       C.fuzz_random = true;
     else if (a == "--fuzz-kernels")
@@ -399,14 +417,17 @@ static bool parse_cli(const mjz::cmdline_ns::main_args_t &args, Cli &C) {
       for (auto &p : parts) {
         if (p == "c")
           C.emit_c = true;
-        else if (p == "asm")
+        else if (p == "c-plain") { // the flat pre-structuring face
+          C.emit_c = true;
+          C.emit_c_plain = true;
+        } else if (p == "asm")
           C.emit_asm = true;
         else if (p == "bc")
           C.emit_bc = true;
         else if (p == "exe")
           C.emit_exe = true;
         else {
-          std::printf("unknown --emit target '%s' (c, asm, bc, exe)\n",
+          std::printf("unknown --emit target '%s' (c, c-plain, asm, bc, exe)\n",
                       p.c_str());
           return false;
         }

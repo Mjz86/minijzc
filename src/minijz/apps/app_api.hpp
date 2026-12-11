@@ -22,7 +22,7 @@ bool cx_bkpt_rt();
 // the differential fuzzer (tu/fuzz.cpp)
 void run_fuzz(long n, const std::string &cc, long fuzz_native,
               const std::string &out_dir, long from, bool random_configs,
-              bool mjz_fuzz_dumps, long jobs);
+              bool mjz_fuzz_dumps, long jobs, long fuzz_c_emitter = 0);
 long default_fuzz_jobs(bool selftest);
 // the component fuzzer (tu/fuzz_kernels.cpp): every generic kernel vs
 // independent references (seeds own their own space, --fuzz-kernels-from)

@@ -1765,7 +1765,8 @@ static void sweep_unused_labels(std::string &s, size_t from) {
 
 MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
                                   bool multi_fn, const SrcMap &SM,
-                                  std::string_view fname) {
+                                  std::string_view fname,
+                                  bool plain = false) {
   EmitPlan P = make_emit_plan(fn);
   CEmit E(fn, P, SM);
   E.is_main = is_main;
@@ -1820,7 +1821,13 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
   }
   const size_t body_start = s.size();
   // ---- the body: structured first, the flat pre-structuring fallback ----
-  if (!E.walk_structured()) {
+  // (--emit=c-plain asks for the flat face VERBATIM -- the labels-only
+  // pre-structuring emitter, the differential partner of the structured
+  // walk and the reference spelling of every construct the structurer
+  // claims to be exact-text for)
+  if (plain) {
+    E.run_flat();
+  } else if (!E.walk_structured()) {
     s.resize(body_start);
     E.last_src = NONE;
     E.last_instr = NONE;
@@ -1847,7 +1854,7 @@ MJZ_EMIT_FN std::string emit_c_fn(const Fn &fn, uint32_t fidx, bool is_main,
 // callee bodies first, then main.
 MJZ_EMIT_FN std::string emit_c(const std::vector<Fn> &fns,
                                const std::vector<std::string_view> &names,
-                               std::string_view src) {
+                               std::string_view src, bool plain){
   (void)names;
   std::string s{};
   SrcMap SM{src};
@@ -1945,9 +1952,9 @@ MJZ_EMIT_FN std::string emit_c(const std::vector<Fn> &fns,
     s += "\n";
   for (uint32_t f = 1; f < fns.size(); ++f) // callees first, main last
     s += emit_c_fn(fns[f], f, false, multi, SM,
-                   f < names.size() ? names[f] : std::string_view{});
+                   f < names.size() ? names[f] : std::string_view{}, plain);
   s += emit_c_fn(fns[0], 0, true, multi, SM,
-                 names.empty() ? std::string_view{} : names[0]);
+                 names.empty() ? std::string_view{} : names[0], plain);
   return s;
 }
 

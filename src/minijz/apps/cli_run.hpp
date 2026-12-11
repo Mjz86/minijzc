@@ -193,7 +193,8 @@ static void run_matrix(Program &P, const Cli &C, const std::string &stem) {
   // --- write the native sources (always, since we are about to build them)
   std::string c_path = C.out_dir + "/" + stem + ".c";
   std::string s_path = C.out_dir + "/" + stem + ".s";
-  if (!write_file(c_path, emit_c(fns_of(P, 2), P.fn_names, P.src)) ||
+  if (!write_file(c_path, emit_c(fns_of(P, 2), P.fn_names, P.src,
+                                  C.emit_c_plain)) ||
       !write_file(s_path, emit_x64(fns_of(P, 2), P.fn_names, P.src))) {
     std::printf("error: cannot write %s / %s\n", c_path.c_str(),
                 s_path.c_str());
