@@ -806,26 +806,23 @@ struct CEmit {
   // fall back to plain emission on top of it; the failure propagates
   // all the way out and the whole structured pass re-runs flat.
   bool walk(const std::vector<char> &S, uint32_t cont, uint32_t skip,
-            uint32_t ban = NONE) {
-    for (uint32_t p = 0; p < P.order.size(); ++p) {
-      const uint32_t b = P.order[p];
-      if (!S[b] || done_[b])
-        continue;
+            uint32_t ban = NONE, uint32_t first = NONE) {
+    // one member's full treatment (empty/skip/loop/if/plain); shared
+    // by the layout loop and the entry-first pre-step below.
+    auto member = [&](uint32_t b) -> bool {
       if (fn.blocks[b].begin >= fn.blocks[b].end) {
         done_[b] = 1; // no text, no terminator: placed by fiat
-        continue;
+        return true;
       }
       if (b == skip) { // a construct consumed this block's terminator
-        if (!emit_plain(b, S, cont, true))
-          return false;
-        continue;
+        return emit_plain(b, S, cont, true);
       }
       if (SP.is_header(b) && b != ban) {
         const int r = try_loop(b, S, cont);
         if (r == 2)
           return false; // fatal: the construct half-emitted
         if (r == 1)
-          continue;
+          return true;
       }
       const Instr &T = term(b);
       if (T.k == K::Cbr && !(T.a < nv && P.kc[T.a])) {
@@ -833,9 +830,26 @@ struct CEmit {
         if (r == 2)
           return false; // fatal: the construct half-emitted
         if (r == 1)
-          continue;
+          return true;
       }
-      if (!emit_plain(b, S, cont, false))
+      return emit_plain(b, S, cont, false);
+    };
+    // the entry-first pre-step: an if-arm's head emits before the
+    // layout order -- the trace layout chains the TAKEN arm's blocks
+    // and can leave the other arm's entry late in the order, which
+    // would otherwise print a backward goto as the arm's entry text
+    // (the entry block silent, its jump the arm's first statement).
+    if (first != NONE && first < S.size() && S[first] && !done_[first] &&
+        fn.blocks[first].begin < fn.blocks[first].end)
+      if (!member(first))
+        return false;
+    for (uint32_t p = 0; p < P.order.size(); ++p) {
+      const uint32_t b = P.order[p];
+      if (b == first)
+        continue;
+      if (!S[b] || done_[b])
+        continue;
+      if (!member(b))
         return false;
     }
     return true;
@@ -853,9 +867,185 @@ struct CEmit {
     if (C.t == C.f || C.t == NONE || C.f == NONE)
       return 0; // both arms one target: a Br, not an if
     const uint32_t j = b < SP.pdom.size() ? SP.pdom[b] : NONE;
+    const uint32_t nb = fn.nblocks();
+    // ---- the TERMINAL-ARM form without a join ---------------------------
+    // A branch whose arms both leave for good (every path returns or
+    // stays inside an arm) has pdom NONE — the bail further down used
+    // to kill the terminal ladder for exactly its own shape (the
+    // taildup'd both-arms-return guards: `if (c) { ...return... }`
+    // needs no join, that IS its point). The floods ride the loop
+    // barriers only, and the other arm must be the walk's next member
+    // so the text falls straight into it.
+    if (j == NONE) {
+      std::vector<char> bar0(nb, 0);
+      for (const LoopCtx &c : ctxs)
+        bar0[c.header] = 1;
+      std::vector<char> ts0(nb, 0), es0(nb, 0);
+      reach_avoid(ts0, C.t, NONE, bar0);
+      reach_avoid(es0, C.f, NONE, bar0);
+      auto terminal = [&](const std::vector<char> &m) -> bool {
+        if (m[b])
+          return false;
+        bool any = false;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (m[x]) {
+            any = true;
+            if (!S[x] || done_[x])
+              return false; // the arm leaves this walk
+            for (uint32_t y : {fn.succ0(x), fn.succ1(x)})
+              if (y != NONE && y < nb && !m[y])
+                return false; // an edge leaves the arm
+          }
+        return any; // an empty arm is NOT terminal (it is nothing)
+      };
+      auto cont_after = [&](const std::vector<char> &m) -> uint32_t {
+        std::vector<char> own(nb, 0);
+        own[b] = 1;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (m[x])
+            own[x] = 1;
+        return after_of(S, SP.pos[b], own, cont);
+      };
+      if (terminal(ts0) && cont_after(ts0) == C.f) {
+        const PosNeg pn = branch_texts(ti);
+        emit_label(b);
+        done_[b] = 1;
+        emit_body(b, ti);
+        maybe_comment(ti);
+        put("  if " + pn.pos + " {\n");
+        ++ind;
+        if (!walk(ts0, cont, NONE, NONE, C.t))
+          return 2;
+        --ind;
+        put("  }\n");
+        return 1;
+      }
+      if (terminal(es0) && cont_after(es0) == C.t) {
+        const PosNeg pn = branch_texts(ti);
+        emit_label(b);
+        done_[b] = 1;
+        emit_body(b, ti);
+        maybe_comment(ti);
+        put("  if " + pn.neg + " {\n");
+        ++ind;
+        if (!walk(es0, cont, NONE, NONE, C.f))
+          return 2;
+        --ind;
+        put("  }\n");
+        return 1;
+      }
+    }
+    // ---- the SHORT-CIRCUIT recovery ( the || / && lowerings ) -----------
+    // `A || B` lowers to cbr A ? merge : testB with testB: cbr B ?
+    // merge : rest — the merge is reachable from BOTH guards' true
+    // arms, so the plain diamond's arm floods overlap and the ladder
+    // below bails on exactly the short-circuit shape. The composite is
+    // exact: control reaches the merge iff A || B, the rest iff both
+    // are false — `if ((A) || (B)) { merge region } else { rest
+    // region }` — and the second guard's own text is nothing (its
+    // fused compare rides the branch spelling; any live text in its
+    // body would have to run between the two operand evaluations, and
+    // there is no between). The && mirror shares the false side:
+    // cbr A ? testB : skip with testB: cbr B ? body : skip —
+    // `if ((A) && (B)) { body region } else { skip region }`. When
+    // the join IS the second guard (its pdom was the consumed test),
+    // the composite is the terminal flavor: the floods ride the loop
+    // barriers only and the after-gate does not apply. A region may
+    // reach past this walk's set only through blocks that belong to
+    // NO loop (the loop-body walks stop at their members; the exit
+    // path past a guard chain is exactly such a block — claiming it
+    // inside the braces is the loop's own exit, `return` closes it).
+    {
+      // the loop membership census: a block in ANY cleaned loop row
+      std::vector<char> in_loop(nb, 0);
+      for (uint32_t h = 0; h < SP.loops.node_count(); ++h)
+        for (ulen x : SP.loops.range()[h])
+          in_loop[(uint32_t)x] = 1;
+      auto short_circuit = [&](bool and_v) -> int {
+        const uint32_t shared = and_v ? C.f : C.t; // the shared side
+        const uint32_t e = and_v ? C.t : C.f;      // the second guard
+        if (e == NONE || e >= nb || e == b || e == shared)
+          return 0;
+        if (!S[e] || done_[e] || need_lb[e])
+          return 0; // not this walk's to consume (or a jump target)
+        const uint32_t ei = term_of(e);
+        const Instr &EC = fn.code[ei];
+        if (EC.k != K::Cbr || (EC.a < nv && P.kc[EC.a]))
+          return 0; // not a live second test
+        if ((and_v ? EC.f : EC.t) != shared)
+          return 0; // the target is not shared: not this lowering
+        const uint32_t other = and_v ? EC.t : EC.f;
+        if (other == NONE || other >= nb || other == shared || other == b)
+          return 0;
+        for (uint32_t i = fn.blocks[e].begin; i + 1 < fn.blocks[e].end; ++i)
+          if (!emits_nothing(i))
+            return 0; // live text between the operand evaluations
+        std::vector<char> bar2(nb, 0);
+        for (const LoopCtx &c : ctxs)
+          bar2[c.header] = 1;
+        const uint32_t jj = (j == e) ? NONE : j;
+        if (jj != NONE)
+          bar2[jj] = 1;
+        if (bar2[shared] || bar2[other])
+          return 0;
+        std::vector<char> ts2(nb, 0), es2(nb, 0);
+        reach_avoid(ts2, and_v ? other : shared, jj, bar2);
+        reach_avoid(es2, and_v ? shared : other, jj, bar2);
+        bool any_t = false, any_e = false;
+        for (uint32_t x = 0; x < nb; ++x) {
+          if (ts2[x] || es2[x]) {
+            if ((ts2[x] && es2[x]) || done_[x] || x == b || x == e)
+              return 0; // overlap / placed / the consumed guards
+            if (!S[x] && in_loop[x])
+              return 0; // a foreign loop's block: not ours to claim
+            if (ts2[x])
+              any_t = true;
+            if (es2[x])
+              any_e = true;
+          }
+        }
+        if (!any_t || !any_e)
+          return 0; // an empty region is the plain ladder's business
+        std::vector<char> own(nb, 0);
+        own[b] = 1;
+        own[e] = 1;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (ts2[x] || es2[x])
+            own[x] = 1;
+        if (jj != NONE && after_of_own(S, b, own, cont) != jj)
+          return 0; // the join flavor must fall to the join
+        const uint32_t after = after_of(S, SP.pos[b], own, cont);
+        const PosNeg p1 = branch_texts(ti);
+        const PosNeg p2 = branch_texts(ei);
+        const std::string cond = and_v ? ("(" + p1.pos + " && " + p2.pos + ")")
+                                       : ("(" + p1.pos + " || " + p2.pos + ")");
+        emit_label(b);
+        done_[b] = 1;
+        done_[e] = 1;
+        emit_body(b, ti);
+        maybe_comment(ti);
+        put("  if " + cond + " {\n");
+        ++ind;
+        if (!walk(ts2, after, NONE, NONE, and_v ? other : shared))
+          return 2;
+        --ind;
+        put("  } else {\n");
+        ++ind;
+        if (!walk(es2, after, NONE, NONE, and_v ? shared : other))
+          return 2;
+        --ind;
+        put("  }\n");
+        return 1;
+      };
+      const int r_or = short_circuit(false);
+      if (r_or)
+        return r_or;
+      const int r_and = short_circuit(true);
+      if (r_and)
+        return r_and;
+    }
     if (j == NONE || j == b)
       return 0; // the arms never re-join (or self-join)
-    const uint32_t nb = fn.nblocks();
     std::vector<char> bar(nb, 0);
     bar[j] = 1;
     for (const LoopCtx &c : ctxs) // the wrap-around barriers
@@ -863,14 +1053,14 @@ struct CEmit {
     std::vector<char> ts(nb, 0), es(nb, 0);
     reach_avoid(ts, C.t, j, bar);
     reach_avoid(es, C.f, j, bar);
-    bool any_t = false, any_e = false;
+    bool any_t = false, any_e = false, ov_any = false;
     for (uint32_t x = 0; x < nb; ++x) {
       if (ts[x] && (!S[x] || done_[x]))
         return 0; // the arm leaves this walk (or is already placed)
       if (es[x] && (!S[x] || done_[x]))
         return 0;
       if (ts[x] && es[x])
-        return 0; // the arms re-converge before the join
+        ov_any = true; // the arms re-converge before the join
       if (ts[x])
         any_t = true;
       if (es[x])
@@ -880,6 +1070,89 @@ struct CEmit {
       return 0; // a wrap-around made the guard its own successor
     if (!any_t && !any_e)
       return 0; // both arms jump straight to the join
+    // ---- the SHARED-SUFFIX CUT -------------------------------------------
+    // Overlapping arms whose overlap is a common continuation: both
+    // arms flow into the same region before the join (the join sits
+    // deeper than the split — the guard chains the taildup pass
+    // fused). Cut both floods at the shared blocks and emit the
+    // diamond over the CUT parts — `if (COND) { part1 } else { part2 }`
+    // — the shared region is not claimed: it stays the walk's own next
+    // members and the arms' edges into it route as falls/gotos, exactly
+    // the flat path's discipline. Exactness needs the parts disjoint
+    // (by the cut), inside this walk, and free of CROSS edges (a part1
+    // block jumping into part2 would need an arm-to-arm goto — the
+    // shape the plain ladder refuses on principle).
+    if (ov_any) {
+      std::vector<char> tc(nb, 0), ec(nb, 0);
+      bool ok = true, any_tc = false, any_ec = false;
+      uint32_t ov_count = 0, part_count = 0;
+      for (uint32_t x = 0; x < nb && ok; ++x) {
+        if (ts[x] && es[x]) {
+          ++ov_count; // the shared continuation: not ours to claim
+          continue;
+        }
+        if (ts[x] || es[x]) {
+          if (x == b) {
+            ok = false;
+            break;
+          }
+          ++part_count;
+          if (ts[x]) {
+            tc[x] = 1;
+            any_tc = true;
+          }
+          if (es[x]) {
+            ec[x] = 1;
+            any_ec = true;
+          }
+        }
+      }
+      // the size gate: the cut is a win when the shared continuation
+      // dominates the exclusive parts — a small join-pair overlap (the
+      // taildup'd maxalt tails the inner ladder structures as its own
+      // diamond arms) must stay INSIDE the arms, where the plain
+      // refusal below sends the guard to a one-goto plain emission and
+      // the inner diamond comes out clean.
+      ok = ok && ov_count >= part_count;
+      for (uint32_t x = 0; x < nb && ok; ++x) {
+        if (!tc[x] && !ec[x])
+          continue;
+        for (uint32_t y : {fn.succ0(x), fn.succ1(x)}) {
+          if (y == NONE || y >= nb)
+            continue;
+          if ((tc[x] && ec[y]) || (ec[x] && tc[y])) {
+            ok = false; // a cross edge between the parts
+            break;
+          }
+        }
+      }
+      if (ok && any_tc && any_ec) {
+        std::vector<char> own(nb, 0);
+        own[b] = 1;
+        for (uint32_t x = 0; x < nb; ++x)
+          if (tc[x] || ec[x])
+            own[x] = 1;
+        const uint32_t after = after_of(S, SP.pos[b], own, cont);
+        const PosNeg pn = branch_texts(ti);
+        emit_label(b);
+        done_[b] = 1;
+        emit_body(b, ti);
+        maybe_comment(ti);
+        put("  if " + pn.pos + " {\n");
+        ++ind;
+        if (!walk(tc, after, NONE, NONE, C.t))
+          return 2;
+        --ind;
+        put("  } else {\n");
+        ++ind;
+        if (!walk(ec, after, NONE, NONE, C.f))
+          return 2;
+        --ind;
+        put("  }\n");
+        return 1;
+      }
+      return 0; // the overlap is not a clean shared suffix
+    }
     // ---- the SILENT-ARM ladder -------------------------------------------
     // an arm is SILENT when none of its members can emit text: every
     // body instr is dead/phi/elided/a self-copy and the terminator an
@@ -998,7 +1271,7 @@ struct CEmit {
         maybe_comment(ti);
         put("  if " + pn.pos + " {\n");
         ++ind;
-        if (!walk(ts0, cont, NONE))
+        if (!walk(ts0, cont, NONE, NONE, C.t))
           return 2;
         --ind;
         put("  }\n");
@@ -1011,7 +1284,7 @@ struct CEmit {
         maybe_comment(ti);
         put("  if " + pn.neg + " {\n");
         ++ind;
-        if (!walk(es0, cont, NONE))
+        if (!walk(es0, cont, NONE, NONE, C.f))
           return 2;
         --ind;
         put("  }\n");
@@ -1075,33 +1348,33 @@ struct CEmit {
     if (drop_ts) { // the silent then-arm: `if (!COND) { live else }`
       put("  if " + pn.neg + " {\n");
       ++ind;
-      if (!walk(es, after, NONE))
+      if (!walk(es, after, NONE, NONE, C.f))
         return 2;
       --ind;
       put("  }\n");
     } else if (drop_es || !any_e) { // `if (COND) { live then }`
       put("  if " + pn.pos + " {\n");
       ++ind;
-      if (!walk(ts, after, NONE))
+      if (!walk(ts, after, NONE, NONE, C.t))
         return 2;
       --ind;
       put("  }\n");
     } else if (any_t) { // both arms live: the full diamond
       put("  if " + pn.pos + " {\n");
       ++ind;
-      if (!walk(ts, after, NONE))
+      if (!walk(ts, after, NONE, NONE, C.t))
         return 2;
       --ind;
       put("  } else {\n");
       ++ind;
-      if (!walk(es, after, NONE))
+      if (!walk(es, after, NONE, NONE, C.f))
         return 2;
       --ind;
       put("  }\n");
     } else { // the live else only: `if (!COND) { live else }`
       put("  if " + pn.neg + " {\n");
       ++ind;
-      if (!walk(es, after, NONE))
+      if (!walk(es, after, NONE, NONE, C.f))
         return 2;
       --ind;
       put("  }\n");
@@ -1421,7 +1694,11 @@ static void sweep_unused_labels(std::string &s, size_t from) {
     return k + 1 < ls.size() ? ls[k + 1] : s.size();
   };
   // phase 1 : drop every jump whose target label is the next line
-  // ( skipping blank/comment lines )
+  // ( skipping blank/comment lines , and closing braces -- the jump is
+  // the last statement of its block , so falling out of the braces
+  // reaches exactly the next statement : a ` goto L20 ; } L20 :; ` is
+  // a fall-through in disguise , the back-pushed arm merges leave one
+  // behind every structured diamond )
   std::vector<char> drop(ls.size(), 0);
   for (size_t k = 0; k + 1 < ls.size(); ++k) {
     const uint32_t id = jump_target(trimmed(ls[k], line_end(k)));
@@ -1436,6 +1713,14 @@ static void sweep_unused_labels(std::string &s, size_t from) {
       }
       if (t.front() == '/' && t.size() > 1 && t[1] == '*') // comment
         continue;
+      bool only_closes = !t.empty();
+      for (char ch : t)
+        if (ch != '}') {
+          only_closes = false;
+          break;
+        }
+      if (only_closes)
+        continue; // the fall-through passes the brace(s)
       if (label_id(t) == id)
         drop[k] = 1; // the jump falls through to its own target
       break;

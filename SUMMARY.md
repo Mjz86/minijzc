@@ -1,6 +1,62 @@
 # SUMMARY — checkpoint 45: the C backend's structure analysis (the
 # while / do-while / for(;;) / if-else emitter, with the flat fallback)
 
+## The goto-minimization round ( 2026-12-11 , fb112e3 + f5175aa 's ask )
+
+The author pasted the emitted collatz audit C as the reference target
+, removed it with " this upstream also has task of minimizing gotos
+in emitted C " , and landed the Ghidra decompilation of the compiled
+binary as the quality bar ( one do-while , a big if/else , a compound
+exit test , six gotos left ) . Delivered , all in emit_c_impl.hpp 's
+try_if ladder : THE SHORT-CIRCUIT RECOVERY ( the || / && lowerings --
+the shared-merge composites the plain diamond always refused on the
+arm overlap : ` if ( ( A ) || ( B ) ) { merge } else { rest } ` , the
+second guard textless , the terminal flavor when the join IS the
+consumed guard , loop-external blocks claimable past the walk 's set )
+; THE TERMINAL-ARM FORM WITHOUT A JOIN ( the silent-arm round 's open
+thread -- the pdom-NONE bail sat in front of the terminal ladder ,
+killing it for exactly the both-arms-return shape it was written for )
+; THE ENTRY-FIRST ARM WALKS ( the trace layout chains the taken arm
+and left the other arm 's entry late -- a backward goto as the arm 's
+entry text ; every if-arm walk now passes its head ) ; THE LABEL
+SWEEP 's brace pass ( ` goto L20 ; } L20 :; ` is a fall-through in
+disguise ) ; and THE SHARED-SUFFIX CUT with a size gate ( overlapping
+arms whose overlap is a common continuation : cut at the shared
+blocks , diamond over the parts , the shared region follows -- the
+ungated cut also fires on small join pairs the inner ladder handles
+better , so the overlap must dominate the parts ) . Numbers : the
+collatz 34 -> 22 gotos ( 32 -> 20 labels , the guard ladder is now
+the compound-test Ghidra shape ) , the 37-file corpus 159 -> 142
+gotos / 128 -> 112 labels ( the gated cut vs no cut : 142 vs 150 ) .
+Gates : units 6495/0 , selftest 208/0 , demo 206/0 , --fuzz=100
+window 0 , --fuzz=100 --fuzz-cfg=random 0 , --fuzz-kernels=8000
+clean , THE STRONG GATE --fuzz=100 --fuzz-from=601 --fuzz-native=100
+--fuzz-cfg=random 0 failures . Open threads : the fused even/odd +
+maxalt diamonds need region duplication ( the shared join pair ,
+b12 's shape -- Ghidra duplicates it too ) ; the duplicated s-active
+tests are taildup 's own artifact ( two tests of the same predicate ,
+exactly like Ghidra 's output ) .
+
+## The vendor re-sync round ( 2026-12-11 , the short round )
+
+The ask: pull both repos and test the new AES. Upstream ( the
+author ) had landed the absorption + vendor-sync rounds himself (
+main @ 26ab350 ); his String re-land moved the AES cipher to the
+mjz_lib ROOT but dropped the file -- the String side restored
+mjz_lib/aes.hpp ( the u128 block&ret face ) and THIS repo 's
+gitignored vendored mjz_lib/ was rebuilt as the byte-mirror of that
+restored tree . Gates on the vendor : the full cmake build green ,
+units 6495/0 , selftest 208/0 , demo 206/0 , --fuzz=100 window 0
+mismatches , --fuzz-kernels=8000 clean , the AES battery against
+the vendored copy 18,028 checks 0 fails ( compile-time KATs both
+word orders + the live OpenSSL differential + roundtrips ) . No
+consumer-code changes ( the vendor rides the zip , docs only ) .
+The collatz audit terminal the session opened with (
+examples/audit/aa11_collatz.mjz : oracle 118 9232 305643 ==
+compiled ) is the standing green state this round preserved .
+
+---
+
 The user's ask this session: comparing the emitted C against the
 Ghidra decompilation of its own compiled binary — "can u make minijzc
 do a better job st structuring its blocks". Delivered: the C backend

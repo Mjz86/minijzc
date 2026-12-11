@@ -1,6 +1,105 @@
 # CONTINUE — next steps after checkpoint 45 (the C backend's
 # structure analysis + the author's mid-session landings)
 
+## The goto-minimization round ( this round , 2026-12-11 -- fb112e3 's ask )
+
+* The author 's task commits : 5c3969b pasted the emitted
+  aa11_collatz.c ( the reference target ) , fb112e3 removed it with
+  the line " the string upstream has tasks to do , such as AES , but
+  this upstream also has task of minimizing gotos in emitted C " ,
+  and f5175aa carried the GHIDRA decompilation of the compiled
+  collatz binary ( g++ O0 -- one do-while ( true ) , a big if/else ,
+  a compound ` ( !bVar1 ) && ( local_18 == 1 ) ` exit test , six
+  gotos left ) as the quality bar .
+* WHAT SHIPPED ( emit_c_impl.hpp , four moves on try_if 's ladder ) :
+  1. THE SHORT-CIRCUIT RECOVERY -- the || / && lowerings : ` A || B `
+     lowers to cbr A ? merge : testB with testB: cbr B ? merge : rest
+     , the merge reachable from BOTH guards ( the plain diamond 's
+     floods overlap there and always refused ) . The composite
+     ` if ( ( A ) || ( B ) ) { merge region } else { rest region } `
+     is exact , the second guard 's body must be textless ( the fused
+     compare rides the branch spelling ) , and when the join IS the
+     second guard ( pdom was the consumed test ) the composite is the
+     terminal flavor . The && mirror shares the false side . A region
+     may reach past the walk 's set only through blocks in NO loop (
+     the exit path past a guard chain -- claiming it inside the
+     braces is the loop 's own exit , ` return ` closes it ) .
+  2. THE TERMINAL-ARM FORM WITHOUT A JOIN -- the open thread from the
+     silent-arm round , PAID : a branch whose arms both leave for
+     good has pdom NONE , and the old ` j == NONE ` bail sat IN FRONT
+     of the terminal ladder , killing it for exactly its own shape (
+     the taildup 'd both-arms-return guards -- the form needs no join
+     , that IS its point ) . The floods now ride the loop barriers
+     only when the join does not exist .
+  3. THE ENTRY-FIRST ARM WALKS -- walk() gained a ` first ` member :
+     the trace layout chains the TAKEN arm 's blocks and can leave
+     the other arm 's entry late in the order , which used to print a
+     backward goto as the arm 's entry text ( the silent entry block
+     jumping back to its own successor ) . Every if-arm walk now
+     passes its head .
+  4. THE LABEL SWEEP 's brace pass -- a goto whose target label sits
+     past only blank/comment/CLOSING-BRACE lines is a fall-through in
+     disguise ( the jump is the last statement of its block ) ; the
+     sweep used to stop at the first ` } ` , leaving a ` goto L20 ; }
+     L20 :; ` behind every structured diamond .
+  AND the fifth , the guarded one : THE SHARED-SUFFIX CUT -- when the
+  arms ' overlap is a common continuation ( both flow into the same
+  region before the join , the guard chains the taildup pass fused )
+  , cut both floods at the shared blocks , emit the diamond over the
+  CUT parts , and let the shared region follow as the walk 's own
+  next members -- gated by SIZE ( the overlap must dominate the
+  exclusive parts ) : the ungated cut also fires on small join-pair
+  overlaps ( the maxalt tails ) where the inner ladder structures
+  them better INSIDE the arms ( the collatz measured 31 gotos
+  ungated vs 22 gated ) . corpus-wide the gated cut is a clear win :
+  142 gotos / 112 labels with it vs 150 / 120 without ( the collatz
+  is the one file that pays a goto for the s1 if/else shape -- kept
+  , the structural fidelity is the point ) .
+* THE NUMBERS : the collatz audit 34 -> 22 gotos ( 32 -> 20 labels ,
+  the guard ladder now ` if ( ( r8 != 0 ) || ( r4 != 1 ) ) { r9 = 1 ;
+  } else { r9 = 0 ; } if ( ( r9 != 0 ) || ( r3 != 1 ) ) { <body> }
+  else { prints ; return 0 ; } ` -- the Ghidra shape ) ; the corpus
+  37 files 159 -> 142 gotos , 128 -> 112 labels ; the maxalt repro 's
+  dead-text else ( ` goto L9 ; r4 = r5 ; goto L8 ; ` ) is now the
+  clean ` else { r4 = r5 ; L8 :; } ` .
+* THE GATES : units 6495/0 , selftest 208/0 , demo 206/0 ,
+  --fuzz=100 window 0 failures , --fuzz=100 --fuzz-cfg=random 0 ,
+  --fuzz-kernels=8000 clean , THE STRONG GATE --fuzz=100
+  --fuzz-from=601 --fuzz-native=100 --fuzz-cfg=random 0 failures .
+* STILL OPEN ( the goto remainder , all taildup artifacts ) : the
+  fused even/odd + maxalt diamonds ( b12 's shape -- both paths '
+  tails cbr into the SAME join pair ; the textbook answer is region
+  duplication , emitting the shared pair once per arm -- Ghidra does
+  exactly this ) ; the DUPLICATED s-active tests ( b13/b20 -- the
+  source 's ` if ( s2 != 1 ) ` duplicated into both arms of the
+  s1-diamond ; the emitted text carries two tests of the same
+  predicate , exactly like Ghidra 's output ) ; the cross-edge gotos
+  into the first maxalt diamond 's arms ( L44 -> L19 ) .
+
+## The vendor re-sync ( this round , 2026-12-11 )
+
+* The author landed the vendor-sync + absorption rounds himself
+  ( 8edb1e7 / 5a64a48 / 26ab350 -- origin/main == main @ 26ab350 )
+  . the 0a90f1d String anchor 26ab350 cites is a rebuilt-history
+  hash : classify the vendor by CONTENT ( the u128 block&ret AES
+  face ) , never by hashes .
+* THIS round re-vendored mjz_lib/ ( gitignored , rides the zip )
+  as the byte-mirror of the RESTORED String fix tree : upstream 's
+  635b3d6 re-land moved the cipher OUT of graph/opt/ to the
+  mjz_lib ROOT ( mjz_lib/aes.hpp , the root umbrella 's own
+  include ) but dropped the file itself -- the String side
+  restored it ( u128 face , namespace stays graph_ns::opt_ns ) ,
+  and the vendor mirrors that restored tree .
+* Gates on the re-vendored tree ( cmake from the pip venv -- the
+  box now HAS cmake ; ` cmake -S . -B build
+  -DCMAKE_CXX_COMPILER=g++ ` + ` cmake --build build ` ) :
+  units 6495/0 , selftest 208/0 , demo 206/0 , --fuzz=100 window
+  0 mismatches , --fuzz-kernels=8000 clean , and the AES battery
+  against the VENDORED copy ( seed 42 x 3000 = 18,028 checks , 0
+  fails -- the vendor is the face minijzc compiles ) .
+* No consumer-code changes this round ( the vendor is gitignored ;
+  docs only ) .
+
 Read SUMMARY.md (same zip root) first. The repos at session close:
 
 * minijzc/main at 7f42bec (the canonicalization round's consumer

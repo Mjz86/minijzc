@@ -86,14 +86,7 @@ L23:;
     r8 = (int64_t)((uint64_t)r8 & (uint64_t)r10);
     r8 = (int64_t)((uint64_t)r9 - (uint64_t)r8);
     /* 65:1 */
-    if (r8 != 1) goto L27;
-    r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
-    if (r7 < 0) goto L20;
-L76:;
-L80:;
-    r9 = r6;
-    goto L21;
-L27:;
+    if (r8 == 1) goto L26;
     /* 66:1 */
     if (r8 != 2) goto L31;
     r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
@@ -127,17 +120,9 @@ L41:;
     r8 = (int64_t)((uint64_t)r8 & (uint64_t)r10);
     r8 = (int64_t)((uint64_t)r9 - (uint64_t)r8);
     /* 70:1 */
-    if (r8 != 1) goto L45;
-    r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
-    if (r7 < 0) goto L20;
-    goto L76;
-L45:;
+    if (r8 == 1) goto L44;
     /* 71:1 */
-    if (r8 != 2) goto L49;
-    r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
-    if (r7 < 0) goto L20;
-    goto L77;
-L49:;
+    if (r8 == 2) goto L48;
     /* 72:1 */
     if (r8 != 3) goto L53;
     r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
@@ -159,23 +144,11 @@ L59:;
     r8 = (int64_t)((uint64_t)r8 & (uint64_t)r10);
     r8 = (int64_t)((uint64_t)r9 - (uint64_t)r8);
     /* 75:1 */
-    if (r8 != 1) goto L63;
-    r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
-    if (r7 < 0) goto L20;
-    goto L80;
-L63:;
+    if (r8 == 1) goto L62;
     /* 76:1 */
-    if (r8 != 2) goto L67;
-    r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
-    if (r7 < 0) goto L20;
-    goto L81;
-L67:;
+    if (r8 == 2) goto L66;
     /* 77:1 */
-    if (r8 != 3) goto L71;
-    r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
-    if (r7 < 0) goto L20;
-    goto L82;
-L71:;
+    if (r8 == 3) goto L70;
     r0 = (int64_t)((uint64_t)r7 - (uint64_t)1);
     if (r0 < 0) goto L20;
     r3 = r6;
@@ -192,6 +165,33 @@ L40:;
 L58:;
   /* 74:30 */
   MJZ_RET(3);
+L26:;
+  r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
+  if (r7 < 0) goto L20;
+L76:;
+L80:;
+  r9 = r6;
+  goto L21;
+L44:;
+  r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
+  if (r7 < 0) goto L20;
+  goto L76;
+L48:;
+  r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
+  if (r7 < 0) goto L20;
+  goto L77;
+L62:;
+  r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
+  if (r7 < 0) goto L20;
+  goto L80;
+L66:;
+  r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
+  if (r7 < 0) goto L20;
+  goto L81;
+L70:;
+  r7 = (int64_t)((uint64_t)r7 - (uint64_t)1);
+  if (r7 < 0) goto L20;
+  goto L82;
 L20:;
   printf("TRAP\n"); exit(1);
   MJZ_RET(r0);

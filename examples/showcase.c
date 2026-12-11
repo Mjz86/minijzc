@@ -77,7 +77,6 @@ int main(void) {
   } else {
     r2 = (int64_t)((uint64_t)r3 & (uint64_t)1);
   }
-L45:;
   /* 28:1 */
   printf("%lld\n", (long long)r2);
   r5 = r3;
