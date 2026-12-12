@@ -1,3 +1,33 @@
+# SUMMARY -- the idfscc round: the condensed phi placement (2026-12-12,
+# the String pipeline round's minijzc ride)
+
+## The idfscc round (2026-12-12, the String round's ride)
+
+The String fix branch landed graph/idfscc.hpp (the author's collect of
+the idf experiment: the DF-graph-condensed iterated-dominance-frontier
+family, the priority queue dropped on the measured verdict that the
+fifo already sits on the read lower bound) -- and its author asked
+for the minijzc ride ("use idfscc in the minijzc"). Delivered: the
+vendored mjz_lib re-synced to the String tip (the aggregate now
+carries idfscc.hpp -- the lib's alllib.hpp registered it this round)
+and ir/ssa_generic.hpp's calculate_phi_placements now rides
+gns::calculate_blocks_of_phis_scc_condenced -- the cacon condensation
+prepass ONCE per dominance-frontier graph, then per def row a single
+-buffer fifo walk over the condensation dag: exactly the amortized
+caller the idfscc verdict named (ONE prepass, MANY rows -- a compiler
+places phis for every variable). The plain twin stays the String-side
+oracle (the s87 fuzz round rides both as a differential). The
+wrapper's count-then-fill policy (the var-ascending outer loop)
+consumes the SET the condensed rows answer, so the emission rows come
+out IDENTICAL -- the gates prove it: units 6495/0, selftest 208/0,
+demo 206/0, --fuzz=100 and --fuzz-cfg=random windows clean,
+--fuzz-kernels=8000 clean, and THE STRONG GATE (--fuzz=100
+--fuzz-from=601 --fuzz-native=100 --fuzz-cfg=random) zero failures --
+the native C+asm byte-compare against the oracle rides the condensed
+path and answers bit-identically. (The build: the hand-rolled
+build/Makefile at -j1 -- the box OOMs at -j4; the vendor clone at
+mjz_lib/ is gitignored as always.)
+
 # SUMMARY — checkpoint 45: the C backend's structure analysis (the
 # while / do-while / for(;;) / if-else emitter, with the flat fallback)
 
