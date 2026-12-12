@@ -1,34 +1,5 @@
-# CONTINUE -- next steps after the idfscc round ( the condensed phi placement rides the String idfscc )
-
-## The idfscc round ( this round , 2026-12-12 -- the String fix-branch pipeline round 's minijzc ride )
-
-* The ask ( the String author 's 158f1cc re-read , verbatim ) : " use
-  idfscc in the minijzc " -- the condensed iterated-df family the
-  String round landed as graph/idfscc.hpp ( the pq dropped , the
-  _scc_condenced names ) .
-* WHAT SHIPPED ( ONE ride + the vendor ) : the vendored mjz_lib re
-  -synced to the String round 's tip ( the local clone at mjz_lib/ ,
-  gitignored as always -- the fresh-clone re-vendor stays the first
-  task of a fresh box ) ; ir/ssa_generic.hpp 's calculate_phi_placements
-  now rides gns::calculate_blocks_of_phis_scc_condenced -- the cacon
-  prepass ONCE per df graph ( the amortized caller the idfscc verdict
-  named : ONE prepass , MANY rows -- a compiler places for every var )
-  , the per-row fifo walk over the condensation dag . the plain twin
-  ( calculate_blocks_of_phis ) stays the String-side oracle ( the s87
-  differential rides both ) . THE BYTE-IDENTITY PROOF : the wrapper 's
-  count-then-fill policy ( the var-ascending outer loop ) consumes the
-  SET the condensed rows answer -- the emission rows come out
-  identical , the condensed row 's internal order never reaching the
-  output ( the gates confirm : the native parity clean ) .
-* GATES ( the ported tree , the hand-rolled build/Makefile -j1 ) :
-  units 6495/0 , selftest 208/0 , demo 206/0 , --fuzz=100 0 , --
-  fuzz=100 --fuzz-cfg=random 0 , --fuzz-kernels=8000 clean , THE
-  STRONG GATE --fuzz=100 --fuzz-from=601 --fuzz-native=100 --fuzz-
-  cfg=random : 0 failures ( the C+asm x -O0/-O2 byte-compare against
-  the oracle -- the condensed ride changes NOTHING observable ) .
-* the box notes : -j4 OOMs ( -j1 rides ) , the Makefile is the
-  hand-rolled one ( tabs , no header deps -- TOUCH src/tu/*.cpp after
-  header edits , the stale-binary pitfall ) .
+# CONTINUE — next steps after checkpoint 45 (the C backend's
+# structure analysis + the author's mid-session landings)
 
 ## The goto-minimization round ( this round , 2026-12-11 -- fb112e3 's ask )
 

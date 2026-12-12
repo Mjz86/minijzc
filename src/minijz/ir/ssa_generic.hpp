@@ -121,11 +121,10 @@ namespace mjz::ssa_ns {
 
 // ---- placement ------------------------------------------------------------
 // THE COMPILER'S POLICY WRAPPER over the pure placement (the String
-// lib's own since the fix branch, mjz_lib/graph/idfscc.hpp's
-// calculate_blocks_of_phis_scc_condenced -- the condensed twin of
-// ssa.hpp's calculate_blocks_of_phis: the Cytron relation itself,
-// every var, any def count, any pred count, zero IR assumptions,
-// N-arity by construction).
+// lib's own since the fix branch, mjz_lib/graph/ssa.hpp's
+// calculate_blocks_of_phis: the Cytron relation itself -- every var,
+// any def count, any pred count, zero IR assumptions, N-arity by
+// construction).
 // This IR keeps exactly two policies, applied to the pure var-major
 // rows before the transpose to block-major:
 //   * vars with < 2 def blocks place NOTHING (the classic
@@ -158,19 +157,8 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
   // twin it retired).
   const gns::treversal_result_t<version_v> def_forest =
       gns::make_basic_forest<version_v>(def_blocks_of_var);
-  // THE CONDENSED RIDE ( the idfscc ask ) : the DF-graph-condensed
-  // twin of the plain family -- the cacon prepass ONCE for the whole
-  // df graph ( the amortized caller the idfscc verdict named : ONE
-  // prepass , MANY rows -- a compiler placing for every var ) , the
-  // per-row fifo walk over the condensation dag . the rows answer the
-  // SET the plain family emits ( the s87 differential pinned it ) , and
-  // this wrapper's count-then-fill policy ( the var-ascending outer
-  // loop ) consumes the set -- the emission rows come out IDENTICAL ,
-  // the condensed row 's internal order never reaching the output .
-  // ( the plain twin stays the String-side oracle : s87 rides both . )
   const gns::treversal_result_t<version_v> pure =
-      gns::calculate_blocks_of_phis_scc_condenced<version_v>(
-          dominance_frontiers, def_forest);
+      gns::calculate_blocks_of_phis<version_v>(dominance_frontiers, def_forest);
   auto pure_rows = pure.range();
   auto def_rows = def_forest.range();
   auto pred_rows = preds_of_block.range();
