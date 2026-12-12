@@ -9,3 +9,4 @@ mjz_lib/
 # corpus scratch
 tests/tmp_*
 fuzz_native/
+/build
