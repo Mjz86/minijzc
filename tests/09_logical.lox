@@ -1,0 +1,16 @@
+print true and false;
+print false or true;
+print nil and "x";
+print "a" or error();
+print 1 and 2;
+print nil or nil;
+print 0 and 1;
+print "" or "empty is truthy";
+var side = 0;
+fun inc() { side = side + 1; return true; }
+false and inc();
+print side;
+true or inc();
+print side;
+true and inc();
+print side;

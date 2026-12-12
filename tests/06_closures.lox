@@ -1,0 +1,26 @@
+fun makeCounter() {
+  var count = 0;
+  fun inc() { count = count + 1; return count; }
+  return inc;
+}
+var c1 = makeCounter();
+var c2 = makeCounter();
+print c1(); print c1(); print c1();
+print c2();
+fun outer() {
+  var x = "x";
+  fun mid() {
+    fun inner() { x = x + "!"; return x; }
+    return inner;
+  }
+  return mid;
+}
+var m = outer()();
+print m(); print m();
+fun makeAdders() {
+  var n = 10;
+  fun add(x) { return n + x; }
+  n = 100;
+  return add;
+}
+print makeAdders()(1);

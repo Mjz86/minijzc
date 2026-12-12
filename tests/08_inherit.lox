@@ -1,0 +1,25 @@
+class A {
+  init() { this.tag = "a"; }
+  name() { return "A"; }
+  who() { return "base:" + this.name(); }
+  onlyA() { return "only A"; }
+}
+class B < A {
+  init() { super.init(); this.extra = "b"; }
+  name() { return "B"; }
+}
+class C < B {
+  name() { return "C"; }
+}
+var b = B();
+print b.tag;
+print b.extra;
+print b.who();
+print b.onlyA();
+var c = C();
+print c.who();
+print c.tag;
+class Deep < A {
+  who() { return "deep:" + super.who(); }
+}
+print Deep().who();

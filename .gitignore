@@ -1,0 +1,11 @@
+# build artifacts
+build/loxc
+build/lox
+build/units
+*.o
+*.d
+# the vendored String clone ( gitignored as always -- rides the archive )
+mjz_lib/
+# corpus scratch
+tests/tmp_*
+fuzz_native/

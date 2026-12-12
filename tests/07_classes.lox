@@ -1,0 +1,26 @@
+class Empty {}
+print Empty;
+var e = Empty();
+print e;
+class Point {
+  init(x, y) { this.x = x; this.y = y; }
+  sum() { return this.x + this.y; }
+  scale(f) { this.x = this.x * f; return this; }
+}
+var p = Point(3, 4);
+print p.sum();
+print p.scale(10).sum();
+print p.x;
+p.y = 100;
+print p.y;
+class Box {
+  init() { this.v = 0; }
+  get() { return this.v; }
+  set(v) { this.v = v; return this; }
+}
+print Box().set(7).get();
+class FieldFn {
+  init() { this.f = 1; this.n = 0; }
+}
+var ff = FieldFn();
+print ff.f;

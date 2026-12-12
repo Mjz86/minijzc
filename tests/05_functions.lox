@@ -1,0 +1,14 @@
+fun noargs() { return 42; }
+print noargs();
+fun two(a, b) { return a + b; }
+print two(1, 2);
+fun noret() { "dead"; }
+print noret();
+fun nested() { fun inner() { return "in"; } return inner(); }
+print nested();
+fun fib(n) { if (n < 2) return n; return fib(n-1) + fib(n-2); }
+print fib(15);
+fun early(n) { if (n == 0) return "zero"; if (n == 1) return "one"; return "many"; }
+print early(0); print early(1); print early(2);
+var f = two;
+print f(10, 20);

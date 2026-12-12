@@ -1,0 +1,18 @@
+var a = "global";
+{
+  var a = "local";
+  print a;
+}
+print a;
+{
+  var b = "inner";
+  print b;
+}
+var c = 1;
+{
+  var c = 2;
+  {
+    print c;
+  }
+}
+print c;

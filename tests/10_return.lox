@@ -1,0 +1,9 @@
+fun f() { return; }
+print f();
+fun g() {
+  if (true) { return "from block"; }
+  return "unreachable";
+}
+print g();
+class C { init() { this.x = 1; return; } }
+print C().x;
