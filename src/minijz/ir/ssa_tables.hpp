@@ -234,32 +234,49 @@ rename_ssa(uintlen_t var_count, uintlen_t site_count, const Rid &idom_of_block,
   graph_ns::rename_ssa<version_v>(
       scratch, var_count, site_count, write_count, idom_of_block, dom_forest,
       succs_of_block, preds_inv, bij, phis_of_block, events_face,
-      /*set_phi_source : the phi 's own reaching def is not a table
-        ( a phi def site 's reaching_def stays ssa_none_v ) */
-      [](uintlen_t, uintlen_t, uintlen_t, uintlen_t, uintlen_t) noexcept {},
-      /*set_phi_slot : the pred 's end-of-block stack top lands in the
-        slot 's OWN entry ( pred identity + reaching def ) */
-      [&](uintlen_t phi, uintlen_t slot, uintlen_t, uintlen_t, uintlen_t from,
-          uintlen_t, uintlen_t reach, uintlen_t) noexcept {
+      /*set_phi_source (view , src , phi , block , reach , var) : the
+        phi 's own reaching def is not a table ( a phi def site 's
+        reaching_def stays ssa_none_v ) */
+      [](auto &&, uintlen_t, uintlen_t, uintlen_t, uintlen_t,
+         uintlen_t) noexcept {},
+      /*set_phi_slot (view , phi , bi edge , slot , reach , var) : the
+        pred 's end-of-block stack top lands in the slot 's OWN entry
+        ( the bi edge 's from IS the pred identity ) */
+      [&](auto &&, uintlen_t phi, graph_ns::bi_edge_id_t<version_v> edge,
+          uintlen_t slot, uintlen_t reach, uintlen_t) noexcept {
         const uintlen_t at = ret.phi_entry_begin[phi] + slot;
-        ret.phi_entry_pred[at] = from;
+        ret.phi_entry_pred[at] = edge.from;
         ret.phi_entry_def[at] = reach;
       },
-      /*set_read_source : the use 's reaching def */
-      [&](uintlen_t source, uintlen_t, uintlen_t, uintlen_t reach,
+      /*set_read_source (view , src , event , block , reach , var) :
+        the use 's reaching def */
+      [&](auto &&, uintlen_t source, uintlen_t, uintlen_t, uintlen_t reach,
           uintlen_t) noexcept { ret.reaching_def[source] = reach; },
-      /*set_write_source : the ordinal comes from the push log */
-      [](uintlen_t, uintlen_t, uintlen_t, uintlen_t) noexcept {},
-      /*start_block : the rename-DFS pre-order , the visit contract */
-      [&](uintlen_t block) noexcept { ret.visit_order.push_back(block); },
-      /*children_block*/ [](uintlen_t) noexcept {},
-      /*end_block*/ [](uintlen_t) noexcept {},
-      /*push_log : the live depth BEFORE this push is the ordinal */
-      [&](uintlen_t var, uintlen_t new_source, uintlen_t) noexcept {
+      /*set_write_source (view , src , event , block , var) : the
+        ordinal comes from the push log */
+      [](auto &&, uintlen_t, uintlen_t, uintlen_t, uintlen_t) noexcept {},
+      /*observe_node_event_begin_view (view , block)*/
+      [](auto &&, uintlen_t) noexcept {},
+      /*observe_node_event_end_view (view , block)*/
+      [](auto &&, uintlen_t) noexcept {},
+      /*observe_edge_view (view , bi edge , slot)*/
+      [](auto &&, graph_ns::bi_edge_id_t<version_v>, uintlen_t) noexcept {},
+      /*start_block (view , block) : the rename-DFS pre-order , the
+        visit contract */
+      [&](auto &&, uintlen_t block) noexcept {
+        ret.visit_order.push_back(block);
+      },
+      /*children_block*/ [](auto &&, uintlen_t) noexcept {},
+      /*end_block*/ [](auto &&, uintlen_t) noexcept {},
+      /*push_log (view , var , new , old) : the live depth BEFORE this
+        push is the ordinal */
+      [&](auto &&, uintlen_t var, uintlen_t new_source, uintlen_t) noexcept {
         ret.def_ordinal[new_source] = depth[var]++;
       },
       /*pop_log*/
-      [&](uintlen_t var, uintlen_t, uintlen_t) noexcept { depth[var]--; });
+      [&](auto &&, uintlen_t var, uintlen_t, uintlen_t) noexcept {
+        depth[var]--;
+      });
   return ret;
 }
 
