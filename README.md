@@ -113,6 +113,18 @@ build/Makefile touch` after a header edit (the stale-binary pitfall).
 
 Exit codes: 0 clean / 65 compile errors / 70 runtime error (the book's).
 
+## the rounds ( the latest first )
+
+- the 15e2a59 round ( this round ) : the vendored clone re-synced to
+  the String tip 15e2a59 ( the author 's " pull all repos and all
+  branches " ) . zero lox-side diffs -- the lib tip 's changes ( the
+  two-range IDF faces , the unpack battery , the ssa_unpack_test
+  suite ) are all String-side ; the lox tree 's three call sites
+  compile and behave identically . gates : units 46/0 , corpus 10/0 ,
+  the REPL smoke clean , the book 's exit codes -- all against the
+  new tip . THE SIBLING qhi BRANCH carries the lang round ( the
+  author 's same-day ask : the sane basic lang + the new spec ) .
+
 ## known limits (the honest list)
 
 - cycles are NOT collected (intrusive refcounts only) -- a class
