@@ -74,6 +74,10 @@ struct SsaTables {
   std::vector<std::vector<qhi_event_t>> events;
   uint32_t source_count{};
   std::vector<uint32_t> event_begin; // block -> first event ordinal
+  // per event ordinal : the body instruction it belongs to ( -1 : the
+  // call 's super write ) -- the qualifier checks walk it to find the
+  // Init / Drop / assign faces .
+  std::vector<int32_t> event_ins;
 
   // the CFG facts
   gns::treversal_result_t<V> succs_f{}, preds_f{}, dom_forest_{}, df_{};
@@ -126,9 +130,15 @@ inline void build_events(const Program &p, SsaTables &t) {
       const auto reads_var = [&](uint32_t v, bool imm) {
         if (!imm && v != uint32_t(-1)) {
           t.events[b].push_back(
-              qhi_event_t{ordinal++, v, true, false});
+              qhi_event_t{ordinal, v, true, false});
+          t.event_ins.push_back(int32_t(e));
+          ordinal++;
         }
       };
+      // THE ASSIGN FACE : the qualifier read of the target first ( the
+      // state query -- reported like any read when maybe-uninit ) .
+      if (in.req_init)
+        reads_var(in.dst, false);
       switch (in.op) {
       case Op::Print:
         reads_var(in.lhs, false);
@@ -138,22 +148,39 @@ inline void build_events(const Program &p, SsaTables &t) {
       case Op::Copy:
         reads_var(in.rhs, false);
         break;
+      case Op::Drop: // the qualifier transition : read ( requires init )
+      case Op::Init: // then write ( the Init write = the arbitrary 0 )
+        reads_var(in.dst, false);
+        break;
       case Op::Add:
+      case Op::Sub:
+      case Op::Mul:
+      case Op::Lt:
+      case Op::Le:
+      case Op::Gt:
+      case Op::Ge:
+      case Op::Eq:
+      case Op::Ne:
         reads_var(in.lhs, in.lhs_imm);
         reads_var(in.rhs, in.rhs_imm);
         break;
       }
-      if (in.op != Op::Print)
+      if (in.op != Op::Print) {
         t.events[b].push_back(
-            qhi_event_t{ordinal++, in.dst, false, true});
+            qhi_event_t{ordinal, in.dst, false, true});
+        t.event_ins.push_back(int32_t(e));
+        ordinal++;
+      }
     }
     if (blk.term == Term::QCall) {
       // the call 's INPUT read , then the SUPER write ( the dummy write
       // of control -- the resolved superposition lives at its source ) .
       t.events[b].push_back(
           qhi_event_t{ordinal++, blk.a, true, false});
+      t.event_ins.push_back(-1);
       t.events[b].push_back(
           qhi_event_t{ordinal++, blk.super_var, false, true});
+      t.event_ins.push_back(-1);
     }
   }
   t.event_begin[nb] = ordinal;
@@ -356,6 +383,199 @@ inline std::vector<QualReport> qualifier_reports(const SsaTables &t) {
           return;
         out.push_back({2, uint32_t(block), uint32_t(phi), uint32_t(var)});
       });
+  return out;
+}
+
+// ------------------------- the qualifier STATE --------------
+// THE DROP FACE : a Drop writes a REAL SSA source ( the state
+// transition is a def ) but its VALUE is the UNDEFINED one -- the
+// kernel 's uninit face only reports never-defined ( -1 ) reaches ,
+// so the DROP-DEFINED sources need their own marking . two lattices
+// over the source space ( the phis included , at source_count + phi )
+// :
+//   maybe_uninit[ s ] : s is a drop write , or -1 , or a phi with
+//     SOME uninit operand -- a read reaching such a source is a
+//     maybe-uninitialized read ( the merge-time conflict , the f0fe882
+//     answer extended to the drop face ) .
+//   def_uninit[ s ] : s is a drop write , or -1 , or a phi whose
+//     operands are ALL def-uninit ( the greatest fixpoint ) -- the
+//     INIT face 's requires-uninit query ( init ( x ) legal iff x 's
+//     reach is def-uninit ) .
+struct QualState {
+  std::vector<uint8_t> maybe_uninit{}; // per source ( + phi slots )
+  std::vector<uint8_t> def_uninit{};  // per source ( + phi slots )
+};
+
+inline QualState compute_qual_state(const SsaTables &t, const Program &p) {
+  const uint32_t ns = t.source_count + uint32_t(t.recs.size());
+  QualState q{};
+  q.maybe_uninit.assign(ns, 0);
+  q.def_uninit.assign(ns, 1);
+  // the seed pass : the drop writes + the ordinary defined sources .
+  for (uint32_t b = 0; b < p.blocks.size(); ++b)
+    for (const qhi_event_t &ev : t.events[b]) {
+      if (!ev.writes)
+        continue;
+      const int32_t ins = t.event_ins[ev.source];
+      const bool is_drop =
+          ins >= 0 && p.blocks[b].body[size_t(ins)].op == Op::Drop;
+      q.maybe_uninit[ev.source] = is_drop ? 1 : 0;
+      q.def_uninit[ev.source] = is_drop ? 1 : 0;
+    }
+  // -1 is uninit on both lattices ( represented by the callers ) .
+  // the fixpoints over the phis : maybe = SOME uninit operand ( the
+  // least fixpoint , grow ) ; def = ALL uninit operands ( the greatest
+  // , shrink ) . missing operand rows read as -1 ( uninit both ) .
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (uint32_t phi = 0; phi < t.recs.size(); ++phi) {
+      const uint32_t s = t.source_count + phi;
+      bool any = false, all = true, has_operand = false;
+      for (uint32_t src : t.recs[phi].in) {
+        if (src == uint32_t(-1)) {
+          any = true; // -1 : uninit both lattices
+          has_operand = true;
+          continue;
+        }
+        has_operand = true;
+        if (q.maybe_uninit[src])
+          any = true;
+        if (!q.def_uninit[src])
+          all = false;
+      }
+      // a phi with NO recorded operands ( the degenerate row ) : the
+      // entry reach governs -- keep it defined ( never fires ) .
+      const uint8_t m = has_operand && any ? 1 : q.maybe_uninit[s];
+      const uint8_t d = has_operand ? (all ? 1 : 0) : q.def_uninit[s];
+      if (m != q.maybe_uninit[s] || d != q.def_uninit[s]) {
+        q.maybe_uninit[s] = m;
+        q.def_uninit[s] = d;
+        changed = true;
+      }
+    }
+  }
+  return q;
+}
+
+inline bool source_maybe_uninit(const QualState &q, uint32_t src) {
+  return src == uint32_t(-1) || q.maybe_uninit[src] != 0;
+}
+inline bool source_def_uninit(const QualState &q, uint32_t src) {
+  return src == uint32_t(-1) || q.def_uninit[src] != 0;
+}
+
+// THE EXTENDED CHECK : the kernel face 's reports ( the -1 reaches )
+// PLUS the drop-defined reaches . kind 0 : a read ( a = block , b = the
+// event ordinal ) ; kind 1 : a phi operand ( a = the phi 's block ) ;
+// kind 2 : a phi entry ( a = the block ) . the unpack filters ride .
+inline std::vector<QualReport>
+qualifier_reports_full(const SsaTables &t, const Program &p) {
+  std::vector<QualReport> out = qualifier_reports(t);
+  const QualState q = compute_qual_state(t, p);
+  const auto is_defining_edge = [&](uint32_t phi, uint32_t var,
+                                    uint32_t pred_index) {
+    return t.recs[phi].unpack &&
+           t.defvar.count({var, pred_index}) > 0;
+  };
+  // the reads : a drop-defined ( or phi-of-drops ) reach is a report .
+  // NOTE : the read_reach key 's event id is the WITHIN-BLOCK index
+  // ( the same face eval_core walks ) .
+  for (uint32_t b = 0; b < p.blocks.size(); ++b)
+    for (size_t i = 0; i < t.events[b].size(); ++i) {
+      const qhi_event_t &ev = t.events[b][i];
+      if (!ev.reads)
+        continue;
+      // the INIT face 's own query read : governed by the requires
+      // check below , not the maybe lattice .
+      const int32_t ins = t.event_ins[ev.source];
+      if (ins >= 0 && p.blocks[b].body[size_t(ins)].op == Op::Init)
+        continue;
+      const uint32_t reach = t.read_reach_of(b, uint32_t(i));
+      if (reach != uint32_t(-1) && q.maybe_uninit[reach])
+        out.push_back({0, b, ev.source, ev.var});
+    }
+  // the phi operands + entries : the drop-defined operands report ;
+  // the entries whose idom-side reach is drop-defined report .
+  for (uint32_t phi = 0; phi < t.recs.size(); ++phi) {
+    const uint32_t var = t.recs[phi].var;
+    for (uint32_t slot = 0; slot < t.recs[phi].in.size(); ++slot) {
+      const uint32_t src = t.recs[phi].in[slot];
+      if (src == uint32_t(-1) || !q.maybe_uninit[src])
+        continue;
+      // the defining-edge operand of an unpack phi is closed ( the
+      // slot override carries the edge value ) -- find its pred .
+      bool closed = false;
+      for (uint32_t pe = 0; pe < t.preds_f.edge_count(); ++pe)
+        if (t.phi_operand_of(phi, pe) == src &&
+            is_defining_edge(phi, var, pe)) {
+          closed = true;
+          break;
+        }
+      if (!closed)
+        out.push_back({1, t.block_of_phi(phi), 0, var});
+    }
+    auto it = t.phi_entry.find(phi);
+    if (it != t.phi_entry.end() && it->second != uint32_t(-1) &&
+        q.maybe_uninit[it->second] && !t.recs[phi].unpack)
+      out.push_back({2, t.block_of_phi(phi), phi, var});
+  }
+  // THE INIT FACE : init ( x ) requires x DEFINITELY uninit . the
+  // assign face ( req_init ) requires DEFINITELY init -- its maybe
+  // reads are already reported above ( the assign 's qualifier read )
+  // , a maybe-uninit read IS the assign error .
+  for (uint32_t b = 0; b < p.blocks.size(); ++b) {
+    const Block &blk = p.blocks[b];
+    uint32_t cursor = 0;
+    for (size_t e = 0; e < blk.body.size(); ++e) {
+      const Ins &in = blk.body[e];
+      // mirror the event walk 's read order to find the query reads
+      const auto advance_past = [&](int n_reads) { cursor += uint32_t(n_reads); };
+      int reads_before_write = 0;
+      if (in.req_init)
+        reads_before_write++;
+      switch (in.op) {
+      case Op::Print:
+        reads_before_write++;
+        break;
+      case Op::Const:
+        break;
+      case Op::Copy:
+      case Op::Drop:
+      case Op::Init:
+        reads_before_write++;
+        break;
+      case Op::Add: case Op::Sub: case Op::Mul:
+      case Op::Lt: case Op::Le: case Op::Gt:
+      case Op::Ge: case Op::Eq: case Op::Ne:
+        reads_before_write += int(!in.lhs_imm) + int(!in.rhs_imm);
+        break;
+      }
+      if (in.op == Op::Init) {
+        // the Init 's read event = the FIRST of its events ( after
+        // the req_init read , which Init never sets ) .
+        const uint32_t reach =
+            t.read_reach_of(b, cursor); // the Init 's own query read
+        if (reach != uint32_t(-1) && !q.def_uninit[reach])
+          out.push_back({3, b, uint32_t(e), in.dst});
+      }
+      advance_past(reads_before_write + (in.op != Op::Print ? 1 : 0));
+    }
+  }
+  return out;
+}
+
+// THE VALIDITY FACE : the kind-0 reads ( a maybe-uninitialized read --
+// the one-qualifier-per-expression error the author asked about ) and
+// the kind-3 inits ( init of a not-definitely-uninitialized var ) .
+// the kind-1/2 phi operand/entry reports stay informational ( the
+// engine 's conservative merge-state view -- the :check display ) .
+inline std::vector<QualReport> qualifier_errors(const SsaTables &t,
+                                                const Program &p) {
+  std::vector<QualReport> out{};
+  for (const QualReport &qr : qualifier_reports_full(t, p))
+    if (qr.kind == 0 || qr.kind == 3)
+      out.push_back(qr);
   return out;
 }
 

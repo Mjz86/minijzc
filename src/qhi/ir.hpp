@@ -52,7 +52,17 @@ namespace qhi_ns {
 using ulen = mjz::uintlen_t;
 
 // ------------------------- the events -------------------------
-enum class Op : uint32_t { Const, Copy, Add, Print };
+// the LANG rides the same four-shape event discipline : every body
+// instruction contributes its operand READ events then its WRITE
+// event ; Drop / Init are the QUALIFIER ops ( the state transitions
+// -- drop : a read + a write of the UNDEFINED value , init : a read
+// ( the requires-uninit query ) + a write of an arbitrary value ) ;
+// the comparisons mint 0/1 for the conditions .
+enum class Op : uint32_t {
+  Const, Copy, Add, Sub, Mul,
+  Lt, Le, Gt, Ge, Eq, Ne,
+  Print, Drop, Init
+};
 enum class Term : uint32_t { Ret, Br, Cbr, QCall };
 
 struct Ins { // one body instruction
@@ -63,6 +73,10 @@ struct Ins { // one body instruction
                     // rhs_imm ) / Copy 's source
   uint64_t k{};     // Const 's value / Add 's immediate
   bool lhs_imm{}, rhs_imm{};
+  bool req_init{};  // the ASSIGN face : the write requires its dst
+                    // initialized -- the event walk emits a qualifier
+                    // READ of dst first ( the lang 's x = e ) . the
+                    // fresh-init and the Init-op faces leave it off .
 };
 
 struct Branch { // one exit of a terminator
@@ -85,6 +99,14 @@ struct Program {
   std::vector<Block> blocks;
   std::vector<std::string> var_names;
   std::map<std::string, uint32_t> var_ids;
+  // THE LANG 'S OWN MARKS ( the IR text path leaves them zero ) :
+  // the cleanup chains end at ONE unwind exit -- its ret is the
+  // program 's UNWOUND termination ( the uncaught throw ) , every
+  // other ret is the clean exit .
+  uint32_t unwind_exit{uint32_t(-1)};
+  // the cleanup chain 's drop blocks ( the suffix trie 's mints ) :
+  // the runner prints them in :list as the cleanup region .
+  std::vector<uint32_t> cleanup_blocks;
 
   uint32_t var_of(const std::string &n) {
     if (auto it = var_ids.find(n); it != var_ids.end())
@@ -96,6 +118,34 @@ struct Program {
   }
   const std::string &name_of(uint32_t v) const { return var_names[v]; }
 };
+
+// the op semantics shared by every face ( uint64 wraparound , the
+// comparisons mint 0/1 ) -- lives with the IR because the lowering
+// 's constant folding rides it too .
+inline uint64_t apply_bin(Op op, uint64_t a, uint64_t b) {
+  switch (op) {
+  case Op::Add:
+    return a + b;
+  case Op::Sub:
+    return a - b;
+  case Op::Mul:
+    return a * b;
+  case Op::Lt:
+    return a < b ? 1 : 0;
+  case Op::Le:
+    return a <= b ? 1 : 0;
+  case Op::Gt:
+    return a > b ? 1 : 0;
+  case Op::Ge:
+    return a >= b ? 1 : 0;
+  case Op::Eq:
+    return a == b ? 1 : 0;
+  case Op::Ne:
+    return a != b ? 1 : 0;
+  default:
+    return 0;
+  }
+}
 
 // ------------------------- the parser -------------------------
 struct ParseError {

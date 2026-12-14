@@ -46,6 +46,14 @@ struct Path {
   std::vector<uint32_t> out_edges; // succ edge LEAVING blocks[i] ( -1 )
 };
 
+// the path 's termination : the unwind exit 's ret = the UNWOUND face
+// ( the cleanup chains ran , the throw escaped ) -- every other ret is
+// the clean exit .
+inline bool path_unwinds(const Program &p, const Path &path) {
+  return p.unwind_exit != uint32_t(-1) && !path.blocks.empty() &&
+         path.blocks.back() == p.unwind_exit;
+}
+
 inline void resolve_edges(const SsaTables &t, const Program &p,
                           Path &path) {
   for (size_t i = 0; i < path.blocks.size(); ++i) {
@@ -106,9 +114,23 @@ inline void enum_paths(const Program &p, std::vector<Path> &out,
       case Op::Copy:
         w.vals[in.dst] = w.vals[in.rhs];
         break;
+      case Op::Drop:
+      case Op::Init:
+        w.vals[in.dst] = 0; // the qualifier transitions ( the oracle
+                            // value of the undefined / the arbitrary )
+        break;
       case Op::Add:
+      case Op::Sub:
+      case Op::Mul:
+      case Op::Lt:
+      case Op::Le:
+      case Op::Gt:
+      case Op::Ge:
+      case Op::Eq:
+      case Op::Ne:
         w.vals[in.dst] =
-            vof(in.lhs, in.lhs_imm, in.k) + vof(in.rhs, in.rhs_imm, in.k);
+            apply_bin(in.op, vof(in.lhs, in.lhs_imm, in.k),
+                      vof(in.rhs, in.rhs_imm, in.k));
         break;
       case Op::Print:
         break;
@@ -175,6 +197,8 @@ inline void eval_core(const SsaTables &t, const Program &p, const Path &path,
         const uint32_t reach = t.read_reach_of(block, e++);
         return reach == uint32_t(-1) ? undef : values[reach];
       };
+      if (in.req_init)
+        (void)read_event(); // the assign 's qualifier read ( state only )
       switch (in.op) {
       case Op::Const:
         e++;
@@ -186,11 +210,26 @@ inline void eval_core(const SsaTables &t, const Program &p, const Path &path,
         values[base + e - 1] = v;
         break;
       }
-      case Op::Add: {
+      case Op::Drop: // the read ( the requires-init state query ) then
+      case Op::Init: { // the write ( undef / the arbitrary 0 )
+        (void)read_event();
+        e++;
+        values[base + e - 1] = 0;
+        break;
+      }
+      case Op::Add:
+      case Op::Sub:
+      case Op::Mul:
+      case Op::Lt:
+      case Op::Le:
+      case Op::Gt:
+      case Op::Ge:
+      case Op::Eq:
+      case Op::Ne: {
         const uint64_t a = in.lhs_imm ? in.k : read_event();
         const uint64_t b = in.rhs_imm ? in.k : read_event();
         e++;
-        values[base + e - 1] = a + b;
+        values[base + e - 1] = apply_bin(in.op, a, b);
         break;
       }
       case Op::Print: {
@@ -284,9 +323,22 @@ eval_naive(const Program &p, const Path &path,
       case Op::Copy:
         vals[in.dst] = vals[in.rhs];
         break;
+      case Op::Drop:
+      case Op::Init:
+        vals[in.dst] = 0;
+        break;
       case Op::Add:
+      case Op::Sub:
+      case Op::Mul:
+      case Op::Lt:
+      case Op::Le:
+      case Op::Gt:
+      case Op::Ge:
+      case Op::Eq:
+      case Op::Ne:
         vals[in.dst] =
-            vof(in.lhs, in.lhs_imm, in.k) + vof(in.rhs, in.rhs_imm, in.k);
+            apply_bin(in.op, vof(in.lhs, in.lhs_imm, in.k),
+                      vof(in.rhs, in.rhs_imm, in.k));
         break;
       case Op::Print:
         prints.emplace_back(uint32_t((k << 8) | b), vals[in.lhs]);

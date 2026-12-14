@@ -17,12 +17,24 @@
 #define MJZ_TEST_MODE_ 1
 #define MJZ_LOG_NEW_ALLOCATIONS_ 0
 #define MJZ_aggregate_tuple_workaround false
-// via the clone 's own alllib_import.hpp : it carries the libc++
-// atomic_ref shim and adapts to the clone 's internal layout ( the
-// nested checkout rides the repo root , gitignored -- the lib dir one
-// level in : mjz_lib/mjz_lib/ -- the 909c66d lesson , one level more
-// than the flat layout ) .
+// the author 's 741e232 spelling missed the nested-layout clone by a
+// level ( the 909c66d lesson AGAIN -- a draft that did not compile ) :
+// fixed style-faithfully -- the __has_include chain takes BOTH clone
+// layouts at BOTH homes , the workspace-level sibling ( the author 's
+// own edit -- a String clone named mjz_lib next to minijzc ) FIRST ,
+// then the repo-root vendored clone ( gitignored -- rides the archive ) .
+#if __has_include("../../../mjz_lib/alllib_import.hpp")
 #include "../../../mjz_lib/alllib_import.hpp"
+#elif __has_include("../../../mjz_lib/mjz_lib/alllib_import.hpp")
+#include "../../../mjz_lib/mjz_lib/alllib_import.hpp"
+#elif __has_include("../../mjz_lib/alllib_import.hpp")
+#include "../../mjz_lib/alllib_import.hpp"
+#elif __has_include("../../mjz_lib/mjz_lib/alllib_import.hpp")
+#include "../../mjz_lib/mjz_lib/alllib_import.hpp"
+#else
+#error                                                                         \
+    "mjz_lib (the String clone) not found: clone it next to minijzc (git clone https://github.com/Mjz86/String mjz_lib) or inside this repo -- see README.md"
+#endif
 using namespace mjz;
 namespace gns = mjz::graph_ns;
 inline constexpr version_t V{};
