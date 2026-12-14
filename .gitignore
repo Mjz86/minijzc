@@ -1,2 +1,5 @@
 /mjz_lib
 #
+build/qhi
+build/qhi_asan
+build/dbg_qhi

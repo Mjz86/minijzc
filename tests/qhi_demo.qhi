@@ -1,0 +1,15 @@
+# the qhi demo : the mid-session example , the text form verbatim .
+#   x = 7 ; may_throw ( 7 ) is normal ( 7 < 90 ) , the normal edge
+#   defines y = 8 , z = 9 , the merge prints x . the throw edge ( e )
+#   is infeasible with this input -- change 7 to 95 to take it .
+
+b0: x = 7
+b0: br -> 1
+b1: s* = call may_throw(x) [ normal -> 2 ( y ) , throw -> 3 ( e ) ]
+b2: z = y + 1
+b2: print z
+b2: br -> 4
+b3: print x
+b3: br -> 4
+b4: print x
+b4: ret
