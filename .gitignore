@@ -3,3 +3,4 @@
 build/qhi
 build/qhi_asan
 build/dbg_qhi
+*.exe
