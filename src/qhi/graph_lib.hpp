@@ -22,8 +22,7 @@
 // nested checkout rides the repo root , gitignored -- the lib dir one
 // level in : mjz_lib/mjz_lib/ -- the 909c66d lesson , one level more
 // than the flat layout ) .
-#include "../../mjz_lib/mjz_lib/alllib_import.hpp"
-
+#include "../../../mjz_lib/alllib_import.hpp"
 using namespace mjz;
 namespace gns = mjz::graph_ns;
 inline constexpr version_t V{};
