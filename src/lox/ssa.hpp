@@ -282,23 +282,37 @@ inline bool ssa_construct(Fn &fn) {
   gns::rename_ssa<V>(
       scratch, fn.nvars, site_count, write_count, idom, dom_forest, fs,
       preds_inv, bij, phis_forest, events,
-      /*set_phi_source*/ [](uintlen_t, uintlen_t, uintlen_t, uintlen_t,
-                            uintlen_t) noexcept {},
-      /*set_phi_slot*/
-      [&](uintlen_t phi, uintlen_t slot, uintlen_t, uintlen_t, uintlen_t,
-          uintlen_t, uintlen_t reach, uintlen_t) noexcept {
+      /*set_phi_source (view , src , phi , block , reach , var)*/
+      [](auto &&, uintlen_t, uintlen_t, uintlen_t, uintlen_t,
+         uintlen_t) noexcept {},
+      /*set_phi_slot (view , phi , bi edge , pred slot , reach , var) :
+        the entry 's index in the phi 's row IS the pred slot the
+        engine reports ( the positional row the bijection names )*/
+      [&](auto &&, uintlen_t phi, gns::bi_edge_id_t<V>, uintlen_t slot,
+          uintlen_t reach, uintlen_t) noexcept {
         recs[phi].in[slot] = reach;
       },
-      /*set_read_source*/
-      [&](uintlen_t source, uintlen_t, uintlen_t, uintlen_t reach,
+      /*set_read_source (view , src , event , block , reach , var)*/
+      [&](auto &&, uintlen_t source, uintlen_t, uintlen_t, uintlen_t reach,
           uintlen_t) noexcept { reaching_def[source] = reach; },
-      /*set_write_source*/ [](uintlen_t, uintlen_t, uintlen_t,
-                              uintlen_t) noexcept {},
-      /*start_block*/ [](uintlen_t) noexcept {},
-      /*children_block*/ [](uintlen_t) noexcept {},
-      /*end_block*/ [](uintlen_t) noexcept {},
-      /*push_log*/ [](uintlen_t, uintlen_t, uintlen_t) noexcept {},
-      /*pop_log*/ [](uintlen_t, uintlen_t, uintlen_t) noexcept {});
+      /*set_write_source (view , src , event , block , var)*/
+      [](auto &&, uintlen_t, uintlen_t, uintlen_t, uintlen_t) noexcept {},
+      /*observe_node_event_begin_view (view , block)*/
+      [](auto &&, uintlen_t) noexcept {},
+      /*observe_node_event_end_view (view , block)*/
+      [](auto &&, uintlen_t) noexcept {},
+      /*observe_edge_view (view , bi edge , pred slot)*/
+      [](auto &&, gns::bi_edge_id_t<V>, uintlen_t) noexcept {},
+      /*start_block (view , block)*/
+      [](auto &&, uintlen_t) noexcept {},
+      /*children_block (view , block)*/
+      [](auto &&, uintlen_t) noexcept {},
+      /*end_block (view , block)*/
+      [](auto &&, uintlen_t) noexcept {},
+      /*push_log (view , var , new , old)*/
+      [](auto &&, uintlen_t, uintlen_t, uintlen_t) noexcept {},
+      /*pop_log (view , var , new , old)*/
+      [](auto &&, uintlen_t, uintlen_t, uintlen_t) noexcept {});
 
   // -- 7. THE REBUILD : phis prepended , every operand rewritten to
   //        its reaching def ( the SSA id ) , the pool args too .

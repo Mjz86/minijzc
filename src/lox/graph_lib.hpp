@@ -16,7 +16,12 @@
 #define MJZ_TEST_MODE_ 1
 #define MJZ_LOG_NEW_ALLOCATIONS_ 0
 #define MJZ_aggregate_tuple_workaround false
-#include "../../mjz_lib/alllib_import.hpp"
+// via the bridge ( src/mjz_lib/alllib_import.hpp ) : it carries the
+// libc++ atomic_ref shim and adapts to BOTH clone layouts ( the
+// direct "../../mjz_lib/alllib_import.hpp" spelling only resolves
+// against the old flat clone layout -- the nested one misses by a
+// level and the build dies at the include ) .
+#include "../mjz_lib/alllib_import.hpp"
 
 using namespace mjz;
 namespace gns = mjz::graph_ns;
