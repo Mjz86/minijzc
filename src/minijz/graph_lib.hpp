@@ -11,12 +11,13 @@
 #define MJZ_aggregate_tuple_workaround false
 #include "../mjz_lib/alllib_import.hpp"
 
-// the generic-folder families live in the String repo itself ( the
-// fix branch ) : mjz_lib/opt/ ( the kernel family ) rides the
-// vendored clone 's own alllib chain -- the generic/ includes died
-// with the flip ( the byte-identical upstream copies replaced them ;
-// generic/mjz_lib/opt stays as a dead carrier for the author 's diff
-// review only ) . ( the sixteen-axis inverse family and the ssa_ns
+// the kernel family lives in the String repo's graph/opt/ ( the
+// Dec-17 collect 's home ) under mjz::graph_ns::opt_ns -- the SAME
+// namespace this compiler's own opt layer opens ( opt_generic.hpp ) ,
+// so the lib kernels and the local kernels are one family : the
+// lib's moved faces are reached opt_ns::-qualified ( fuzz_graphs ) ,
+// the rooted faces ( csr / dom / idf / ssa / search / sequence ... )
+// gns::-qualified . ( the sixteen-axis inverse family and the ssa_ns
 // table face RETIRED from the lib -- the canonical transpose members
 // are csr.hpp 's own , the rename tables are this tree 's ssa_tables
 // . )

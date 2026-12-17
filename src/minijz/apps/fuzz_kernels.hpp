@@ -392,7 +392,12 @@ static void fz_phis(std::mt19937_64 &rng, KzRec &R) {
       defs[v].push_back(kz_pick(rng, nb)); // duplicates count, as seeds
   }
   const auto defs_f = gns::make_basic_forest<V>(defs);
-  const auto pure = gns::calculate_blocks_of_phis<V>(C.df, defs_f);
+  // the kernel's third forest ( the unpack sites ) is REQUIRED now --
+  // the IDF-only differential has none , so the absent seat rides the
+  // secondary edgeless view ( the non-owning zero-arc CSR , no
+  // allocation ) : the pre-unpack behavior byte-identical .
+  const auto pure = gns::calculate_blocks_of_phis<V>(
+      C.df, defs_f, gns::make_edgeless_view_of<V>(defs_f));
   R.ok(ulen(pure.range().size()) == nv, "phis: one row per variable");
   for (ulen v = 0; v < nv; ++v) {
     std::vector<ulen> got = kz_row_sorted(pure, v);
@@ -405,7 +410,8 @@ static void fz_phis(std::mt19937_64 &rng, KzRec &R) {
   // the transpose: block-major rows, ascending var order, universe = nb
   // (the lib's calculate_phis_of_block: the same make_inv the local
   // twin once hand-rolled as the universe transpose)
-  const auto inv = gns::calculate_phis_of_block<V>(C.df, defs_f);
+  const auto inv = gns::calculate_phis_of_block<V>(
+      C.df, defs_f, gns::make_edgeless_view_of<V>(defs_f));
   R.ok(ulen(inv.range().size()) == nb, "phis: transpose sized by blocks");
   std::vector<std::vector<ulen>> wrow(nb);
   for (ulen v = 0; v < nv; ++v) {
@@ -612,8 +618,9 @@ static void fz_rename(std::mt19937_64 &rng, KzRec &R) {
   // relation (whose supersets include the single-def phis the wrapper
   // drops -- rename must handle both, any placement is just data)
   auto wrap = ssa_ns::calculate_phi_placements<V>(C.df, C.pf, defs);
-  auto pureinv =
-      gns::calculate_phis_of_block<V>(C.df, gns::make_basic_forest<V>(defs));
+  const auto defs_f = gns::make_basic_forest<V>(defs);
+  auto pureinv = gns::calculate_phis_of_block<V>(
+      C.df, defs_f, gns::make_edgeless_view_of<V>(defs_f));
   std::vector<std::vector<ulen>> dom_rows(nb), phi_w(nb), phi_p(nb);
   for (ulen b = 0; b < nb; ++b) {
     auto dch = C.dom_tree.range()[b];

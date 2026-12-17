@@ -1,3 +1,62 @@
+# SUMMARY -- the fix-tip realign round ( 2026-12-17 , the " realign
+# minijzc with the latest fix br " ask : the vendor re-synced to String
+# fix @ f9ce4fe , the consumer call sites riding the Dec-17 collect )
+
+## The fix-tip realign round (2026-12-17)
+
+The ask: "now realign minijzc with the latest fix br". The String fix
+branch had moved twice past minijzc's vendor (the 3ccd54c-era): the
+Dec-17 collect (idfscc.hpp REMOVED with its four faces reallocated
+into idf.hpp + ssa.hpp; the idf/ssa ABI round -- the third unpack
+forest REQUIRED at every face, the two-forest forwarding faces GONE;
+the 20 kernel files MOVED to graph/opt/ under mjz::graph_ns::opt_ns)
+and the secondary edgeless graph view round (zero_of_t renamed
+zero_transform_of_t and moved to base.hpp, make_edgeless_view /
+make_edgeless_view_of in csr.hpp) -- plus the author's u128 fix
+(std::ranges::size results now cast to uintlen_t at every CSR seat)
+at f9ce4fe. Delivered, all three consumer trees on ONE tip:
+
+* THE VENDOR: main's nested clone at mjz_lib/ (gitignored, rides the
+  archive) reset to f9ce4fe; lox's flat copy at src/mjz_lib/
+  re-copied; qhi's clone at mjz_lib/ reset. The fresh-clone re-vendor
+  stays the first task of a fresh box.
+* MAIN's consumer realign, zero-breakage held: the 43 gns::-qualified
+  reaches on the moved kernel families (matching/flow/cut/mst/euler/
+  distances/biconnect/rmas, fuzz_graphs.hpp) re-seated
+  opt_ns::-qualified -- the lib's opt_ns is the SAME namespace this
+  compiler's own opt layer opens (opt_generic.hpp), so the moved
+  kernels and the local ones are one family and the reach spelling
+  matches the tree's existing opt_ns:: style. The phis family's
+  REQUIRED third forest: ssa_generic's condensed ride, fuzz_kernels'
+  differential seats (fz_phis, fz_rename) and the units TU's seven
+  seats all pass the ABSENT unpack seat as
+  gns::make_edgeless_view_of(def_forest) -- the secondary edgeless
+  view (the non-owning zero-arc CSR, zero allocation): the pre-unpack
+  behavior byte-identical, exactly the absent-seat spelling the view
+  was built to serve. graph_lib.hpp's import comment re-anchored to
+  the kernel family's new home; ssa_generic's stale idfscc.hpp refs
+  re-seated to ssa.hpp (the faces' reallocated home).
+* lox: the same three two-arg seats re-seated the same way (ssa.hpp's
+  placement + units.cpp's condensed/plain pair) -- the lox IR has no
+  unpack phis, the edgeless view is its absent seat.
+* qhi: ZERO consumer changes -- the lang frontend already rides the
+  two-range faces (calculate_phis_of_block(df, writes, unpacks)) and
+  every other face it touches survived the collect unchanged.
+* GATES (all against the vendored f9ce4fe; the long runners
+  backgrounded per the author's f9ce4fe protocol line): main units
+  6495/0, selftest 208/0, demo 206/0, --fuzz=100 0,
+  --fuzz=100 --fuzz-cfg=random 0, --fuzz-kernels=8000 clean, the
+  vendored-copy AES battery seed 42 x 3000 = 54,028 checks / 0 fails;
+  lox units 46/0, corpus 10/0, the REPL smoke, the book's exit codes
+  (64 unknown flag / 65 compile / 70 runtime / 0 clean); qhi --test
+  57/0, --ltest 127/0, --lfuzz 5000 = 57,804 checks / 0 fails,
+  --fuzz 400 = 2958/0, the REPL both faces + the file modes.
+* THE STALE-BINARY TRAP fired once, as the lessons predicted: the
+  lox/qhi hand-rolled Makefiles track NO vendor deps -- the first
+  post-swap make answered "nothing to be done" with the old binaries;
+  `make -f build/Makefile touch` + rebuild is the cure (the
+  lessons.md entry already says exactly this).
+
 # SUMMARY -- the idfscc round: the condensed phi placement (2026-12-12,
 # the String pipeline round's minijzc ride)
 

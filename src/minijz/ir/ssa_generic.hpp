@@ -121,9 +121,9 @@ namespace mjz::ssa_ns {
 
 // ---- placement ------------------------------------------------------------
 // THE COMPILER'S POLICY WRAPPER over the pure placement (the String
-// lib's own since the fix branch, mjz_lib/graph/idfscc.hpp's
+// lib's own since the fix branch, ssa.hpp's
 // calculate_blocks_of_phis_scc_condenced -- the condensed twin of
-// ssa.hpp's calculate_blocks_of_phis: the Cytron relation itself,
+// calculate_blocks_of_phis: the Cytron relation itself,
 // every var, any def count, any pred count, zero IR assumptions,
 // N-arity by construction).
 // This IR keeps exactly two policies, applied to the pure var-major
@@ -170,7 +170,8 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
   // ( the plain twin stays the String-side oracle : s87 rides both . )
   const gns::treversal_result_t<version_v> pure =
       gns::calculate_blocks_of_phis_scc_condenced<version_v>(
-          dominance_frontiers, def_forest);
+          dominance_frontiers, def_forest,
+          gns::make_edgeless_view_of<version_v>(def_forest));
   auto pure_rows = pure.range();
   auto def_rows = def_forest.range();
   auto pred_rows = preds_of_block.range();

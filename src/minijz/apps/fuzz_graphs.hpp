@@ -884,7 +884,7 @@ static void fz_flow(std::mt19937_64 &rng, KzRec &R) {
     min_cut = cut < min_cut ? cut : min_cut;
   }
   auto g = gns::make_basic_forest<V>(succs);
-  auto fl = gns::calculate_maximum_flow<V>(s, t, g, caps);
+  auto fl = opt_ns::calculate_maximum_flow<V>(s, t, g, caps);
   R.ok(fl.flow == min_cut, "flow: the value is the minimum s-t cut");
   // capacity + conservation + the self-loop neutrality
   bool ok = fl.edge_flow.size() == m;
@@ -944,7 +944,7 @@ static void fz_stcut(std::mt19937_64 &rng, KzRec &R) {
     min_cut = cut < min_cut ? cut : min_cut;
   }
   auto g = gns::make_basic_forest<V>(succs);
-  auto cut = gns::calculate_st_min_cut<V>(s, t, g, caps);
+  auto cut = opt_ns::calculate_st_min_cut<V>(s, t, g, caps);
   R.ok(cut.weight == min_cut, "stcut: the weight is the minimum cut");
   R.ok(cut.source_side.size() == n && cut.source_side[s] && !cut.source_side[t],
        "stcut: the side separates s from t");
@@ -1016,7 +1016,7 @@ static void fz_mcf(std::mt19937_64 &rng, KzRec &R) {
         cut += caps[e];
     min_cut = cut < min_cut ? cut : min_cut;
   }
-  auto mc = gns::calculate_min_cost_flow<V>(s, t, g, caps, cost);
+  auto mc = opt_ns::calculate_min_cost_flow<V>(s, t, g, caps, cost);
   R.ok(mc.flow == min_cut, "mcf: the unlimited run carries the max flow");
   bool ok = mc.edge_flow.size() == m;
   for (ulen e = 0; e < m && ok; ++e)
@@ -1080,7 +1080,7 @@ static void fz_mcf(std::mt19937_64 &rng, KzRec &R) {
   // the limited run: the same optimality at the requested value
   if (min_cut > 1) {
     const uint32_t lim = uint32_t(1 + kz_pick(rng, min_cut));
-    auto ml = gns::calculate_min_cost_flow<V>(s, t, g, caps, cost, lim);
+    auto ml = opt_ns::calculate_min_cost_flow<V>(s, t, g, caps, cost, lim);
     R.ok(ml.flow == (lim < min_cut ? lim : min_cut),
          "mcf: the limited run stops at the limit");
     ok = true;
@@ -1152,7 +1152,7 @@ static void fz_gcut(std::mt19937_64 &rng, KzRec &R) {
     want = cut < want ? cut : want;
   }
   auto g = S.forest();
-  auto got = gns::calculate_global_min_cut_undirected<V>(g, arcw);
+  auto got = opt_ns::calculate_global_min_cut_undirected<V>(g, arcw);
   if (n <= 1) {
     R.ok(got.weight == 0 && got.side.size() == n,
          "gcut: a one-node graph has no cut");
@@ -1190,7 +1190,7 @@ static void fz_dgcut(std::mt19937_64 &rng, KzRec &R) {
       want = cut < want ? cut : want;
     }
   auto g = gns::make_basic_forest<V>(succs);
-  auto got = gns::calculate_global_min_cut_directed<V>(g, caps);
+  auto got = opt_ns::calculate_global_min_cut_directed<V>(g, caps);
   if (n <= 1) {
     R.ok(got.weight == 0, "dgcut: a one-node graph has no cut");
     return;
@@ -1225,14 +1225,14 @@ static void fz_maxcut(std::mt19937_64 &rng, KzRec &R) {
       want = val > want ? val : want;
     }
   auto g = gns::make_basic_forest<V>(succs);
-  auto bf = gns::calculate_max_cut_bruteforce<V>(g, wi);
+  auto bf = opt_ns::calculate_max_cut_bruteforce<V>(g, wi);
   R.ok(bf.weight == want, "maxcut: the enumeration finds the optimum");
   int64_t val = 0;
   for (ulen e = 0; e < m; ++e)
     if (bf.side[arcs[e].from] != bf.side[arcs[e].to])
       val += wi[e];
   R.ok(val == bf.weight, "maxcut: the brute side realizes its weight");
-  auto gr = gns::calculate_max_cut_greedy<V>(g, wi);
+  auto gr = opt_ns::calculate_max_cut_greedy<V>(g, wi);
   R.ok(gr.weight <= bf.weight, "maxcut: the greedy never beats the optimum");
   R.ok(2 * gr.weight >= bf.weight,
        "maxcut: the greedy holds at least half the optimum");
@@ -1275,14 +1275,14 @@ static void fz_gh(std::mt19937_64 &rng, KzRec &R) {
     for (ulen ei : S.slot_edge[u])
       arcw.push_back(ew[ei]);
   auto g = S.forest();
-  auto tree = gns::calculate_gomory_hu_tree<V>(g, arcw);
+  auto tree = opt_ns::calculate_gomory_hu_tree<V>(g, arcw);
   R.ok(tree.parent.size() == n && tree.weight.size() == n,
        "gh: the tree is sized");
   bool struct_ok = tree.parent.size() == n && tree.parent[0] == 0;
   for (ulen u = 1; u < n && struct_ok; ++u)
     struct_ok = tree.parent[u] < u; // Gusfield's re-parents only lower
   R.ok(struct_ok, "gh: parent[i] < i (the Gusfield shape)");
-  R.ok(gns::gomory_hu_query<V>(tree, 0, 0) == 0, "gh: the self query is zero");
+  R.ok(opt_ns::gomory_hu_query<V>(tree, 0, 0) == 0, "gh: the self query is zero");
   for (ulen u = 0; u < n; ++u)
     for (ulen v = u + 1; v < n; ++v) {
       // the brute force u-v cut: sides containing u, not v
@@ -1302,7 +1302,7 @@ static void fz_gh(std::mt19937_64 &rng, KzRec &R) {
             cut += ew[ei];
         want = cut < want ? cut : want;
       }
-      R.ok(gns::gomory_hu_query<V>(tree, u, v) == want,
+      R.ok(opt_ns::gomory_hu_query<V>(tree, u, v) == want,
            "gh: the pair query is the pair's minimum cut");
     }
 }
@@ -1385,7 +1385,7 @@ static void fz_mst(std::mt19937_64 &rng, KzRec &R) {
   auto g = S.forest();
   auto check_one =
       [&](const char *what,
-          const gns::minimum_spanning_forest_result_t<V, uint32_t> &r) {
+          const opt_ns::minimum_spanning_forest_result_t<V, uint32_t> &r) {
         R.ok(r.total == want, what);
         R.ok(r.edges.size() == n - ncomp,
              "mst: the forest spans every component");
@@ -1420,11 +1420,11 @@ static void fz_mst(std::mt19937_64 &rng, KzRec &R) {
         R.ok(joined == 0, "mst: the chosen edges close no cycle");
       };
   check_one("mst: kruskal total is the unique minimum",
-            gns::calculate_minimum_spanning_forest_kruskal<V>(g, arcw));
+            opt_ns::calculate_minimum_spanning_forest_kruskal<V>(g, arcw));
   check_one("mst: prim total is the unique minimum",
-            gns::calculate_minimum_spanning_forest_prim<V>(g, arcw));
+            opt_ns::calculate_minimum_spanning_forest_prim<V>(g, arcw));
   check_one("mst: boruvka total is the unique minimum",
-            gns::calculate_minimum_spanning_forest_boruvka<V>(g, arcw));
+            opt_ns::calculate_minimum_spanning_forest_boruvka<V>(g, arcw));
 }
 
 // ---------------------------------------------------------------------------
@@ -1444,12 +1444,12 @@ static void fz_match(std::mt19937_64 &rng, KzRec &R) {
         rows[l].push_back(nr + kz_pick(rng, 3));
     }
   }
-  auto hk = gns::calculate_maximum_bipartite_matching<V>(rows, nr);
-  auto ku = gns::calculate_maximum_bipartite_matching_kuhn<V>(rows, nr);
+  auto hk = opt_ns::calculate_maximum_bipartite_matching<V>(rows, nr);
+  auto ku = opt_ns::calculate_maximum_bipartite_matching_kuhn<V>(rows, nr);
   R.ok(hk.size == ku.size, "match: Hopcroft-Karp and Kuhn agree on the max");
   // validity: matched pairs are edges, the tables are inverses
   auto check_valid = [&](const char *what,
-                         const gns::bipartite_matching_result_t<V> &m) {
+                         const opt_ns::bipartite_matching_result_t<V> &m) {
     bool ok = m.right_of_left.size() == nl && m.left_of_right.size() == nr;
     ulen cnt = 0;
     for (ulen l = 0; l < nl && ok; ++l) {
@@ -1476,7 +1476,7 @@ static void fz_match(std::mt19937_64 &rng, KzRec &R) {
     // stuck (starting from the empty matching, Hopcroft-Karp already
     // proved maximal when it stops -- instead verify via Konig below,
     // whose size equality IS the maximality proof)
-    auto cov = gns::calculate_bipartite_minimum_vertex_cover<V>(rows, nr, hk);
+    auto cov = opt_ns::calculate_bipartite_minimum_vertex_cover<V>(rows, nr, hk);
     ulen csz = 0;
     for (char c : cov)
       csz += c != 0;
@@ -1518,7 +1518,7 @@ static void fz_blossom(std::mt19937_64 &rng, KzRec &R) {
     dp[mask] = best;
   }
   auto g = S.forest();
-  auto got = gns::calculate_maximum_matching<V>(g);
+  auto got = opt_ns::calculate_maximum_matching<V>(g);
   R.ok(got.size == dp[full - 1], "blossom: the size is the DP maximum");
   // validity: symmetric mates over real edges
   bool ok = got.mate.size() == n;
@@ -1660,7 +1660,7 @@ static void fz_bic(std::mt19937_64 &rng, KzRec &R) {
   }
   // ---- the library
   auto g = S.forest();
-  auto bi = gns::calculate_biconnectivity<V>(g);
+  auto bi = opt_ns::calculate_biconnectivity<V>(g);
   R.ok(bi.bcc_count == ncls, "bic: the biconnected component count");
   // per arc: bridge flags and class equality against the reference
   bool eq = bi.is_bridge_edge.size() == S.edge_of_arc.size() &&
@@ -1695,7 +1695,7 @@ static void fz_bic(std::mt19937_64 &rng, KzRec &R) {
   for (ulen v = 0; v < n && eq; ++v)
     eq = bi.is_articulation[v] == is_artic[v];
   R.ok(eq, "bic: the articulation points match the removal test");
-  auto br = gns::calculate_bridges<V>(g);
+  auto br = opt_ns::calculate_bridges<V>(g);
   {
     std::vector<ulen> want{};
     for (ulen a = 0; a < S.edge_of_arc.size(); ++a)
@@ -1703,7 +1703,7 @@ static void fz_bic(std::mt19937_64 &rng, KzRec &R) {
         want.push_back(a);
     R.ok(br == want, "bic: the bridge list is the flagged arcs");
   }
-  auto ap = gns::calculate_articulation_points<V>(g);
+  auto ap = opt_ns::calculate_articulation_points<V>(g);
   R.ok(ap == bi.is_articulation, "bic: the standalone articulation sweep");
 }
 
@@ -1751,7 +1751,7 @@ static void fz_kcore(std::mt19937_64 &rng, KzRec &R) {
     }
   }
   auto g = S.forest();
-  auto got = gns::calculate_k_cores<V>(g);
+  auto got = opt_ns::calculate_k_cores<V>(g);
   R.ok(got == want, "kcore: the peeling matches the per-k removal");
 }
 
@@ -1817,14 +1817,14 @@ static void fz_euler(std::mt19937_64 &rng, KzRec &R) {
         starts += 100; // a miscount kills both verdicts below
     }
     auto g = gns::make_basic_forest<V>(rows);
-    auto circ = gns::calculate_eulerian_circuit_directed<V>(g);
+    auto circ = opt_ns::calculate_eulerian_circuit_directed<V>(g);
     R.ok(circ.ok == (balanced && one_piece),
          "euler: the directed circuit verdict matches the conditions");
-    auto path = gns::calculate_eulerian_path_directed<V>(g);
+    auto path = opt_ns::calculate_eulerian_path_directed<V>(g);
     R.ok(path.ok == ((balanced || (starts == 1 && ends == 1)) && one_piece),
          "euler: the directed path verdict matches the conditions");
     // walk the tours the verdicts promised
-    auto check_tour = [&](const char *what, const gns::euler_result_t<V> &r,
+    auto check_tour = [&](const char *what, const opt_ns::euler_result_t<V> &r,
                           bool close, ulen end_want) {
       if (!r.ok) {
         R.ok(r.edges.empty(), what);
@@ -1963,13 +1963,13 @@ static void fz_euler(std::mt19937_64 &rng, KzRec &R) {
           odd_b = u;
       }
     auto g = S.forest();
-    auto circ = gns::calculate_eulerian_circuit_undirected<V>(g);
+    auto circ = opt_ns::calculate_eulerian_circuit_undirected<V>(g);
     R.ok(circ.ok == (odd == 0 && one_piece),
          "euler: the undirected circuit verdict matches the conditions");
-    auto path = gns::calculate_eulerian_path_undirected<V>(g);
+    auto path = opt_ns::calculate_eulerian_path_undirected<V>(g);
     R.ok(path.ok == ((odd == 0 || odd == 2) && one_piece),
          "euler: the undirected path verdict matches the conditions");
-    auto check_tour = [&](const char *what, const gns::euler_result_t<V> &r,
+    auto check_tour = [&](const char *what, const opt_ns::euler_result_t<V> &r,
                           bool close, ulen end_want) {
       if (!r.ok) {
         R.ok(r.edges.empty(), what);
@@ -2069,7 +2069,7 @@ static void fz_tr(std::mt19937_64 &rng, KzRec &R) {
   }
   std::sort(want.begin(), want.end());
   auto g = gns::make_basic_forest<V>(succs);
-  auto got = gns::calculate_transitive_reduction_dag<V>(g);
+  auto got = opt_ns::calculate_transitive_reduction_dag<V>(g);
   R.ok(got.keep_edges == want, "tr: the keep set is the unique minimum");
   // the keep set preserves reachability exactly (>=1-arc relation)
   std::vector<std::vector<ulen>> kept(n);
@@ -2165,7 +2165,7 @@ static void fz_rmas(std::mt19937_64 &rng, KzRec &R) {
   for (auto &x : w)
     x = kz_pick(rng, 13); // zero weights live here too
   auto g = gns::make_basic_forest<V>(succs);
-  auto got = gns::calculate_minimum_feedback_arc_set<V>(g, w);
+  auto got = opt_ns::calculate_minimum_feedback_arc_set<V>(g, w);
   // the removed set: a strictly ascending arc subset
   bool ok = got.removed_arcs.size() <= m;
   for (ulen i = 0; i < got.removed_arcs.size() && ok; ++i)
@@ -2215,7 +2215,7 @@ static void fz_rmas(std::mt19937_64 &rng, KzRec &R) {
   // cycle nodes: the diagonal of the >=1-arc reachability
   {
     auto reach1 = kzr_reach1(succs);
-    auto cyc = gns::calculate_cycle_nodes<V>(g);
+    auto cyc = opt_ns::calculate_cycle_nodes<V>(g);
     bool eq = cyc.size() == n;
     for (ulen u = 0; u < n && eq; ++u)
       eq = bool(cyc[u]) == bool(reach1[u][u]);
@@ -2239,7 +2239,7 @@ static void fz_rmasp(std::mt19937_64 &rng, KzRec &R) {
   for (auto &x : w)
     x = kz_pick(rng, 13); // zero weights live here too
   auto g = gns::make_basic_forest<V>(succs);
-  auto got = gns::calculate_minimum_feedback_arc_set_reducible<V>(0, g, w);
+  auto got = opt_ns::calculate_minimum_feedback_arc_set_reducible<V>(0, g, w);
   // the given-dominators form must agree byte for byte: the caller's
   // idoms (upstream's dom kernel -- the same provider the An layer
   // uses) ride along, on the irreducible-witness path as much as on
@@ -2253,7 +2253,7 @@ static void fz_rmasp(std::mt19937_64 &rng, KzRec &R) {
     const auto idoms = gns::calculate_dominators_from_entry<V>(
         0, g, gns::make_basic_forest<V>(preds));
     const auto gd =
-        gns::calculate_minimum_feedback_arc_set_reducible_given_dominators<V>(
+        opt_ns::calculate_minimum_feedback_arc_set_reducible_given_dominators<V>(
             0, g, w, idoms);
     R.ok(gd.reducible == got.reducible && gd.total_weight == got.total_weight &&
              gd.packing_weight == got.packing_weight &&
@@ -2316,7 +2316,7 @@ static void fz_rmasp(std::mt19937_64 &rng, KzRec &R) {
   // THE DIFFERENTIAL: the exact sweep's minimum, on every seed (the
   // sizes keep 2^V the honest reference)
   {
-    auto exact = gns::calculate_minimum_feedback_arc_set<V>(g, w);
+    auto exact = opt_ns::calculate_minimum_feedback_arc_set<V>(g, w);
     R.ok(ulen(got.total_weight) == ulen(exact.total_weight),
          "rmasp: the polynomial weight is the exact minimum");
     // and the sweep's own answer stays a valid FAS here too (both
@@ -2344,7 +2344,7 @@ static void fz_meg(std::mt19937_64 &rng, KzRec &R) {
   std::vector<std::vector<ulen>> classes{};
   kzr_scc_classes(succs, comp_of, classes);
   auto g = gns::make_basic_forest<V>(succs);
-  auto got = gns::calculate_minimum_equivalent_arc_set<V>(g);
+  auto got = opt_ns::calculate_minimum_equivalent_arc_set<V>(g);
   // ---- the kept arcs are distinct input arcs
   std::vector<ulen> keep = got.keep_edges;
   std::sort(keep.begin(), keep.end());
@@ -2519,7 +2519,7 @@ static void fz_dist(std::mt19937_64 &rng, KzRec &R) {
   }
   // ---- Bellman-Ford
   {
-    auto bf = gns::calculate_shortest_path_maybe_negative<V>(
+    auto bf = opt_ns::calculate_shortest_path_maybe_negative<V>(
         entry, gns::make_basic_forest<V>(succs), w);
     R.ok(bf.has_negative_cycle == neg_reached,
          "dist: the negative-cycle verdict matches the enumeration");
@@ -2539,7 +2539,7 @@ static void fz_dist(std::mt19937_64 &rng, KzRec &R) {
   // ---- Floyd-Warshall (all pairs): exact when no negative cycle
   // exists anywhere; the verdict flag always
   {
-    auto ap = gns::calculate_all_pairs_shortest_paths<V>(
+    auto ap = opt_ns::calculate_all_pairs_shortest_paths<V>(
         gns::make_basic_forest<V>(succs), w);
     R.ok(ap.has_negative_cycle == neg_any,
          "dist: Floyd's verdict sees every negative cycle");
@@ -2564,7 +2564,7 @@ static void fz_dist(std::mt19937_64 &rng, KzRec &R) {
       x = int64_t(kz_pick(rng, 19)) - 9;
     const ulen dentry = kz_pick(rng, n);
     auto want = kzr_simple_path_min(dsuccs, darcs, dw, dentry);
-    auto dsp = gns::calculate_dag_shortest_paths<V>(
+    auto dsp = opt_ns::calculate_dag_shortest_paths<V>(
         dentry, gns::make_basic_forest<V>(dsuccs), dw);
     bool eq = dsp.size() == n;
     for (ulen v = 0; v < n && eq; ++v)
@@ -2573,7 +2573,7 @@ static void fz_dist(std::mt19937_64 &rng, KzRec &R) {
   }
   // ---- the eccentricities (unweighted, directed reach)
   {
-    auto ecc = gns::calculate_eccentricities_unweighted<V>(
+    auto ecc = opt_ns::calculate_eccentricities_unweighted<V>(
         gns::make_basic_forest<V>(succs));
     std::vector<ulen> recc(n, kz_none());
     for (ulen s = 0; s < n; ++s) {
@@ -2643,7 +2643,7 @@ static void fz_maxclosure(std::mt19937_64 &rng, KzRec &R) {
         sum += w[u];
     best = best < sum ? sum : best;
   }
-  auto cl = gns::calculate_maximum_weight_closure<V>(
+  auto cl = opt_ns::calculate_maximum_weight_closure<V>(
       gns::make_basic_forest<V>(succs), w);
   R.ok(cl.weight == best, "closure: the weight is the maximum");
   bool closed = cl.in_closure.size() == n;
@@ -2692,7 +2692,7 @@ static void fz_pathcover(std::mt19937_64 &rng, KzRec &R) {
         c += (mask >> v) & 1;
       ref_match = ref_match < c ? c : ref_match;
     }
-  auto pc = gns::calculate_minimum_path_cover_dag<V>(
+  auto pc = opt_ns::calculate_minimum_path_cover_dag<V>(
       gns::make_basic_forest<V>(succs));
   // the fix branch's csr refactor : the decomposition is ONE
   // treversal_result_t forest -- path_count == paths.node_count() ,

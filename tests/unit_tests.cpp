@@ -1498,14 +1498,18 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     const std::vector<std::vector<ulen>> diamond = {{1, 2}, {3}, {3}, {}};
     auto A = an_of(diamond);
     std::vector<std::vector<ulen>> defs = {{1, 2}, {0}};
-    const auto pure =
-        gns::calculate_blocks_of_phis<V>(A.df, gns::make_basic_forest<V>(defs));
+    // the kernel's third forest ( unpack sites ) is REQUIRED now --
+    // no var here has one , so the absent seat rides the secondary
+    // edgeless view ( the non-owning zero-arc CSR )
+    const auto defs_f = gns::make_basic_forest<V>(defs);
+    const auto pure = gns::calculate_blocks_of_phis<V>(
+        A.df, defs_f, gns::make_edgeless_view_of<V>(defs_f));
     UT(row_is(pure, 0, {3}),
        "pure: the diamond's var 0 places at the join (var-major)");
     UT(row_is(pure, 1, {}),
        "pure: single-def-at-entry var places nothing (empty frontier)");
-    const auto inv =
-        gns::calculate_phis_of_block<V>(A.df, gns::make_basic_forest<V>(defs));
+    const auto inv = gns::calculate_phis_of_block<V>(
+        A.df, defs_f, gns::make_edgeless_view_of<V>(defs_f));
     UT(row_is(inv, 3, {0}) && row_is(inv, 0, {}) && row_is(inv, 1, {}) &&
            row_is(inv, 2, {}),
        "pure: the transposed index matches 16a's wrapper output");
@@ -1514,12 +1518,13 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     const std::vector<std::vector<ulen>> loop = {{1}, {2, 3}, {1}, {}};
     auto A2 = an_of(loop);
     std::vector<std::vector<ulen>> defs2 = {{0, 2}, {2}};
+    const auto defs_f2 = gns::make_basic_forest<V>(defs2);
     const auto pure2 = gns::calculate_blocks_of_phis<V>(
-        A2.df, gns::make_basic_forest<V>(defs2));
+        A2.df, defs_f2, gns::make_edgeless_view_of<V>(defs_f2));
     UT(row_is(pure2, 0, {1}) && row_is(pure2, 1, {1}),
        "pure: BOTH vars place at the header -- the single-def one too");
     const auto inv2 = gns::calculate_phis_of_block<V>(
-        A2.df, gns::make_basic_forest<V>(defs2));
+        A2.df, defs_f2, gns::make_edgeless_view_of<V>(defs_f2));
     UT(row_is(inv2, 1, {0, 1}), "pure: the header hosts both vars, ascending");
     auto prs2 = preds_of(loop);
     auto pf2 = gns::make_basic_forest<V>(prs2);
@@ -1532,12 +1537,13 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     const std::vector<std::vector<ulen>> ecyc = {{1}, {0, 2}, {}};
     auto A3 = an_of(ecyc);
     std::vector<std::vector<ulen>> defs3 = {{1}};
+    const auto defs_f3 = gns::make_basic_forest<V>(defs3);
     const auto pure3 = gns::calculate_blocks_of_phis<V>(
-        A3.df, gns::make_basic_forest<V>(defs3));
+        A3.df, defs_f3, gns::make_edgeless_view_of<V>(defs_f3));
     UT(row_is(pure3, 0, {0}),
        "pure: an entry in its own cycle hosts the phi (1-pred block)");
     const auto inv3 = gns::calculate_phis_of_block<V>(
-        A3.df, gns::make_basic_forest<V>(defs3));
+        A3.df, defs_f3, gns::make_edgeless_view_of<V>(defs_f3));
     auto prs3 = preds_of(ecyc);
     auto pf3 = gns::make_basic_forest<V>(prs3);
     auto pl3 = ssa_ns::calculate_phi_placements<V>(A3.df, pf3, defs3);
@@ -1559,9 +1565,11 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     UT(R3.def_ordinal[2] == 0,
        "arity-1: the phi itself is version 0 at the entry head");
     // zero-def vars: no seeds, nothing placed
-    const auto pure0 = gns::calculate_blocks_of_phis<V>(
-        A2.df,
-        gns::make_basic_forest<V>(std::vector<std::vector<ulen>>{{}, {}}));
+    const auto zero_defs_f = gns::make_basic_forest<V>(
+        std::vector<std::vector<ulen>>{{}, {}});
+    const auto pure0 =
+        gns::calculate_blocks_of_phis<V>(
+            A2.df, zero_defs_f, gns::make_edgeless_view_of<V>(zero_defs_f));
     UT(row_is(pure0, 0, {}) && row_is(pure0, 1, {}),
        "pure: zero-def vars place nothing (no seeds)");
   }

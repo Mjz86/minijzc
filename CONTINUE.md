@@ -1,6 +1,48 @@
-# CONTINUE -- next steps after the idfscc round ( the condensed phi placement rides the String idfscc )
+# CONTINUE -- next steps after the fix-tip realign round ( the vendored lib re-synced to String fix @ f9ce4fe , the consumer call sites riding the Dec-17 collect 's new faces )
 
-## The idfscc round ( this round , 2026-12-12 -- the String fix-branch pipeline round 's minijzc ride )
+## The fix-tip realign round ( this round , 2026-12-17 -- the author 's " realign minijzc with the latest fix br " )
+
+* The ask ( verbatim ) : " now realign minijzc with the latest fix br "
+  -- the String fix branch had absorbed the Dec-17 collect ( idfscc
+  REMOVED with its four faces reallocated into idf.hpp / ssa.hpp , the
+  idf/ssa ABI round , the 20 kernel files MOVED to graph/opt/ under
+  graph_ns::opt_ns , the secondary edgeless graph view ) plus the
+  author 's adoption rounds ; minijzc 's vendor sat two rounds behind
+  ( 3ccd54c-era ) .
+* THE VENDOR : the nested gitignored clone at mjz_lib/ re-synced to
+  the String fix tip f9ce4fe ( the u128 std::ranges::size casts + the
+  protocol line ) -- all three consumer trees ride the SAME tip now
+  ( main 's clone at mjz_lib/ , lox 's flat copy at src/mjz_lib/ ,
+  qhi 's clone at mjz_lib/ -- the fresh-clone re-vendor stays the
+  first task of a fresh box ) .
+* THE CONSUMER REALIGN ( main , zero-breakage held ) :
+  - the 43 gns::-qualified reaches on the MOVED kernels re-seated
+    opt_ns::-qualified ( fuzz_graphs.hpp -- matching / flow / cut /
+    mst / euler / distances / biconnect / rmas families ; the lib 's
+    opt_ns IS this compiler 's own opt family 's namespace , the same
+    reach spelling the tree already uses ) .
+  - the phis family 's REQUIRED third forest ( the two-forest
+    forwarding faces are GONE upstream ) : ssa_generic 's condensed
+    ride + the fuzz_kernels differential seats + the units TU 's
+    seven seats all pass the ABSENT unpack seat as
+    gns::make_edgeless_view_of ( the secondary edgeless view , the
+    non-owning zero-arc CSR -- no allocation , the pre-unpack
+    behavior byte-identical ) .
+  - graph_lib.hpp 's import comment re-anchored ( the kernel family
+    's new home + the one-family note ) ; ssa_generic 's stale
+    idfscc.hpp refs re-seated to ssa.hpp .
+* GATES ( all against the vendored f9ce4fe ) : units 6495/0 ,
+  selftest 208/0 , demo 206/0 , --fuzz=100 0 , --fuzz=100
+  --fuzz-cfg=random 0 , --fuzz-kernels=8000 clean , the vendored-copy
+  AES battery ( seed 42 x 3000 = 54,028 checks , 0 fails ) .
+* the sibling branches : lox @ the same tip ( the three two-arg
+  seats re-seated the same way , units 46/0 + corpus 10/0 + the REPL
+  smoke + the book 's exit codes 64/65/70/0 ) ; qhi @ the same tip (
+  ZERO consumer changes -- the lang already rides the two-range
+  faces , --test 57/0 + --ltest 127/0 + --lfuzz 57804/0 + --fuzz
+  2958/0 + the REPL both faces + the file modes ) .
+
+## The idfscc round ( prior , 2026-12-12 -- the String fix-branch pipeline round 's minijzc ride )
 
 * The ask ( the String author 's 158f1cc re-read , verbatim ) : " use
   idfscc in the minijzc " -- the condensed iterated-df family the
