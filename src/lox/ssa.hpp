@@ -193,8 +193,12 @@ inline bool ssa_construct(Fn &fn) {
   // -- 4. THE PLACEMENT : the condensed twin , then the two policies ,
   //        then the transpose to the block-major forest the engine eats
   const auto def_forest = gns::make_basic_forest<V>(defs);
-  const auto pure =
-      gns::calculate_blocks_of_phis_scc_condenced<V>(df, def_forest);
+  // the kernel 's third forest ( the unpack sites ) is REQUIRED now --
+  // the lox IR has no unpack phis , so the absent seat rides the
+  // secondary edgeless view ( the non-owning zero-arc CSR , no
+  // allocation ) : the pre-unpack behavior byte-identical .
+  const auto pure = gns::calculate_blocks_of_phis_scc_condenced<V>(
+      df, def_forest, gns::make_edgeless_view_of<V>(def_forest));
   const auto pure_rows = pure.range();
   const auto pred_rows = preds_inv.range();
   std::vector<std::vector<uintlen_t>> phis_at(nb);

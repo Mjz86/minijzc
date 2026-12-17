@@ -211,10 +211,12 @@ int main() {
       defs[1] = cfgno == 0 ? std::vector<uintlen_t>{1}
                            : std::vector<uintlen_t>{1, 4};
       const auto def_forest = gns::make_basic_forest<V>(defs);
-      const auto condensed =
-          gns::calculate_blocks_of_phis_scc_condenced<V>(df, def_forest);
-      const auto plain =
-          gns::calculate_blocks_of_phis<V>(df, def_forest);
+      // the REQUIRED third forest : no unpack sites in the lox IR -- the
+      // absent seat rides the secondary edgeless view
+      const auto condensed = gns::calculate_blocks_of_phis_scc_condenced<V>(
+          df, def_forest, gns::make_edgeless_view_of<V>(def_forest));
+      const auto plain = gns::calculate_blocks_of_phis<V>(
+          df, def_forest, gns::make_edgeless_view_of<V>(def_forest));
       auto cr = condensed.range();
       auto pr2 = plain.range();
       bool same = true;
