@@ -5,7 +5,7 @@
 // (the event vocabulary, rename_ssa, the reflow plan, the merge-chain
 // plan) live in the String library itself since ckpt 41 (mjz_lib/graph/
 // ssa_rename.hpp -- ported from the generic tree onto the forest's own
-// make_inv_ibij), while the pure Cytron PLACEMENT is the String
+// make_inverse_to_normal_bij), while the pure Cytron PLACEMENT is the String
 // library's own since the fix branch (mjz_lib/graph/ssa.hpp:
 // calculate_blocks_of_phis / calculate_phis_of_block -- the local
 // graph/phis.hpp twin was REMOVED when the lib shipped the same
