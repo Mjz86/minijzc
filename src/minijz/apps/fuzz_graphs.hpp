@@ -227,7 +227,7 @@ struct KzgSym {
   std::vector<std::vector<ulen>> rows{};
   std::vector<std::vector<ulen>> slot_edge{}; // row slot -> edge index
   std::vector<ulen> edge_of_arc{};            // flattened, arc-major
-  gns::treversal_result_t<V> forest() const noexcept {
+  gns::traversal_result_t<V> forest() const noexcept {
     return gns::make_basic_forest<V>(rows);
   }
 };
@@ -2695,7 +2695,7 @@ static void fz_pathcover(std::mt19937_64 &rng, KzRec &R) {
   auto pc = opt_ns::calculate_minimum_path_cover_dag<V>(
       gns::make_basic_forest<V>(succs));
   // the fix branch's csr refactor : the decomposition is ONE
-  // treversal_result_t forest -- path_count == paths.node_count() ,
+  // traversal_result_t forest -- path_count == paths.node_count() ,
   // row p = the p 'th path , range() the rows ( no sentinel slot ) .
   const ulen path_count = pc.paths.node_count();
   R.ok(path_count + ref_match == n,

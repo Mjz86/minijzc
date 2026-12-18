@@ -175,11 +175,11 @@ constexpr bool ssa_construct(Fn &fn, const An &A, SsaStats &st) {
   // The pred rows must be POSITIONAL (fn.preds' ascending order): a phi
   // record's entry index is its edge identity, so the rows the kernel
   // sees have to be the same rows the lowering indexes into.
-  const gns::treversal_result_t<V> pred_rows =
+  const gns::traversal_result_t<V> pred_rows =
       gns::make_basic_forest<V>(fn.preds); // POSITIONAL, fn.preds' own
   // rows verbatim (the phi entries' edge identity) -- the nb little
   // copy vectors A.prs once held died with it (round thirteen)
-  const gns::treversal_result_t<V> placement =
+  const gns::traversal_result_t<V> placement =
       ssa_ns::calculate_phi_placements<V>(A.df, pred_rows, defs);
   auto placement_rows = placement.range();
   // ---- 8c. rebuild the code vector with phis at block starts

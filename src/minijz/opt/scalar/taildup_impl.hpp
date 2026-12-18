@@ -223,7 +223,7 @@ struct TdCtx {
   opt_ns::route_plan_t<V> rplan{};       // the born-phi sites
   std::vector<char> isdef{};             // vreg -> defined by T
   std::vector<std::vector<char>> need{}; // [source][defv] read via U's phi
-  gns::treversal_result_t<V> bvals{}; // per site: defv idxs ( CSR rows )
+  gns::traversal_result_t<V> bvals{}; // per site: defv idxs ( CSR rows )
   bool bad{};                                // the outside-use scan's bail flag
   std::vector<uint32_t> uphi0{}, uphi1{};    // routing phis per defv
   std::vector<std::vector<uint32_t>> bphi{}; // born phis per site
@@ -411,7 +411,7 @@ td_check_use(TdCtx &X, uint32_t v, uint32_t key_pred, bool isphi, uint32_t b,
   if (v == NONE || v >= X.nv || !X.isdef[v] || X.bad)
     return;
   const uintlen_t r = X.route[isphi ? key_pred : b];
-  if (r == opt_ns::route_dead_v) {
+  if (r == opt_ns::none_v) {
     X.bad = true;
     return;
   }
@@ -640,7 +640,7 @@ constexpr void td_rewire_use(const TdCtx &X, uint32_t &v, uint32_t key_pred,
   if (v == NONE || v >= X.nv || !X.isdef[v])
     return;
   const uintlen_t r = X.route[isphi ? key_pred : b];
-  if (r == opt_ns::route_dead_v)
+  if (r == opt_ns::none_v)
     return; // validated above: does not happen
   for (size_t di = 0; di < X.defv.size(); ++di)
     if (v == X.defv[di]) {

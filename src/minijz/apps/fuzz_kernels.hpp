@@ -54,7 +54,7 @@
 struct KzCfg {
   ulen nb{};
   std::vector<std::vector<ulen>> succs{}, preds{};
-  gns::treversal_result_t<V> fs{}, fp_inv{}, pf{}, dom_tree{}, df{};
+  gns::traversal_result_t<V> fs{}, fp_inv{}, pf{}, dom_tree{}, df{};
   std::vector<ulen> idom{};
   std::vector<char> reach{};
 };
@@ -2095,7 +2095,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
   std::vector<char> born_here(nb, 0);
   for (ulen b = 0; b < nb; ++b) {
     if (dead[b]) {
-      route[b] = opt_ns::route_dead_v;
+      route[b] = opt_ns::none_v;
       continue;
     }
     if (dom0[b] && !dom1[b])
@@ -2109,7 +2109,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
     const auto &ps = preds[b];
     bool any_pending = false, any_dead = false;
     for (ulen p : ps) {
-      if (p >= nb || route[p] == opt_ns::route_dead_v)
+      if (p >= nb || route[p] == opt_ns::none_v)
         any_dead = true;
       else if (route[p] == opt_ns::route_pending_v)
         any_pending = true;
@@ -2117,7 +2117,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
     if (any_pending)
       return false;
     if (ps.empty() || any_dead || ps.size() > bound) {
-      route[b] = opt_ns::route_dead_v;
+      route[b] = opt_ns::none_v;
       return true;
     }
     bool all_same = true;
@@ -2144,7 +2144,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
   }
   for (ulen b = 0; b < nb; ++b)
     if (route[b] == opt_ns::route_pending_v)
-      route[b] = opt_ns::route_dead_v;
+      route[b] = opt_ns::none_v;
   // THE STRUCTURAL TOKENS ( the s74b discipline ) : a route value
   // alone cannot tell a BORN block ( its own site id ) from an
   // INHERITED one ( a pred 's born id rides the inherit face ) -- the
@@ -2157,7 +2157,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
   std::vector<std::string> tok_got(P.site_block.size());
   std::vector<bool> done_got(P.site_block.size(), false);
   const std::function<std::string(ulen)> tok_of_got = [&](ulen v) {
-    if (v == opt_ns::route_dead_v)
+    if (v == opt_ns::none_v)
       return std::string{"D"};
     if (v == 0)
       return std::string{"0"};
@@ -2178,7 +2178,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
   std::vector<std::string> tok_rep(rproutes.size());
   std::vector<bool> done_rep(rproutes.size(), false);
   const std::function<std::string(ulen)> tok_of_rep = [&](ulen v) {
-    if (v == opt_ns::route_dead_v)
+    if (v == opt_ns::none_v)
       return std::string{"D"};
     if (v == 0)
       return std::string{"0"};
@@ -2208,7 +2208,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
   // proutes are the FINAL routes of their preds
   for (ulen b = 0; b < nb; ++b) {
     if (dead[b]) {
-      R.ok(P.route[b] == opt_ns::route_dead_v, "route: dead blocks stay dead");
+      R.ok(P.route[b] == opt_ns::none_v, "route: dead blocks stay dead");
       continue;
     }
     if (dom0[b] && !dom1[b])
@@ -2216,7 +2216,7 @@ static void fz_route(std::mt19937_64 &rng, KzRec &R) {
     if (dom1[b] && !dom0[b])
       R.ok(P.route[b] == 1, "route: a 1-dominated block reads source 1");
     if (P.route[b] >= opt_ns::route_born_base_v &&
-        P.route[b] != opt_ns::route_dead_v) {
+        P.route[b] != opt_ns::none_v) {
       const ulen k = P.route[b] - opt_ns::route_born_base_v;
       // a born id names the block that MINTED it; dominated blocks
       // INHERIT the id (the single-pred / all-same copy), so W==b is
@@ -2306,7 +2306,7 @@ static void fz_needs(std::mt19937_64 &rng, KzRec &R) {
     reads.push_back({rr, kz_pick(rng, 6)});
   }
   std::vector<std::vector<char>> need{};
-  gns::treversal_result_t<V> bvals{};
+  gns::traversal_result_t<V> bvals{};
   opt_ns::calculate_route_needs<V>(2, 8, plan, reads, need, bvals);
   auto bval_rows = bvals.range();
   // the replica: the same stack DFS, independently coded ( over the

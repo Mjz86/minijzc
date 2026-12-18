@@ -1217,7 +1217,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
   // dominator bundle from succ adjacency (what An::analyze does)
   auto an_of = [](const std::vector<std::vector<ulen>> &adjs) {
     struct A_ {
-      gns::treversal_result_t<V> fs, fp, dom_tree, df;
+      gns::traversal_result_t<V> fs, fp, dom_tree, df;
       std::vector<ulen> idom;
     } a;
     a.fs = gns::make_basic_forest<V>(adjs);
@@ -1658,7 +1658,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
   using opt_ns::none_v;
   auto an_of = [](const std::vector<std::vector<ulen>> &adjs) {
     struct A_ {
-      gns::treversal_result_t<V> fs, fp, dom_tree, df;
+      gns::traversal_result_t<V> fs, fp, dom_tree, df;
       std::vector<ulen> idom;
     } a;
     a.fs = gns::make_basic_forest<V>(adjs);
@@ -2304,7 +2304,7 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
     std::vector<char> dom0{0, 0, 0, 1, 0, 0, 0}; // U0=3 dominates 3 only
     std::vector<char> dom1{0, 0, 0, 0, 1, 0, 0}; // U1=4 dominates 4 only
     auto R = opt_ns::calculate_supplier_routes<V>(preds, dead, dom0, dom1, 2);
-    UT(R.route[1] == opt_ns::route_dead_v && R.route[6] == opt_ns::route_dead_v,
+    UT(R.route[1] == opt_ns::none_v && R.route[6] == opt_ns::none_v,
        "route: the dead blocks stay dead");
     UT(R.route[3] == 0 && R.route[4] == 1,
        "route: a block under one source reads it outright");
@@ -2326,13 +2326,13 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
            R3.site_proutes.range()[0].size() == 3,
        "route: a 3-pred join with arity bound 3 births an N-ary phi");
     auto R2 = opt_ns::calculate_supplier_routes<V>(preds3, d3, m0, m1, 2);
-    UT(R2.route[4] == opt_ns::route_dead_v,
+    UT(R2.route[4] == opt_ns::none_v,
        "route: the same join under arity bound 2 is unroutable (the IR's "
        "policy, not the kernel's)");
     // the need closure: one read through site 0 needs both sources
     std::vector<std::pair<uintlen_t, uintlen_t>> reads{{2, 7}};
     std::vector<std::vector<char>> need{};
-    gns::treversal_result_t<V> bvals{};
+    gns::traversal_result_t<V> bvals{};
     opt_ns::calculate_route_needs<V>(2, 8, R, reads, need, bvals);
     UT(need[0][7] && need[1][7] && !need[0][0] &&
            std::ranges::size(bvals.range()[0]) == 1 &&

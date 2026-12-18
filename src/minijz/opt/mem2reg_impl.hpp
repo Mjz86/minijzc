@@ -182,9 +182,9 @@ struct M2RCtx {
   // (round thirteen; the total_slots little vectors died)
   flat_rows_t<ulen> sdefs_store{};
   std::vector<std::span<const ulen>> sdefs{};
-  gns::treversal_result_t<V> placement{}; // block-major slot phis
-  gns::treversal_result_t<V> pred_rows{}; // the CFG CSR pair
-  gns::treversal_result_t<V> succ_rows{}; // (positional/slot order)
+  gns::traversal_result_t<V> placement{}; // block-major slot phis
+  gns::traversal_result_t<V> pred_rows{}; // the CFG CSR pair
+  gns::traversal_result_t<V> succ_rows{}; // (positional/slot order)
   std::vector<uint32_t> phi_ord_base{};   // block -> phi ordinal
   uint32_t total_phis{};
   std::vector<uint32_t> init_vreg{};            // slot -> the Const-0 vreg

@@ -122,7 +122,7 @@ namespace mjz::ssa_ns {
 // ---- placement ------------------------------------------------------------
 // THE COMPILER'S POLICY WRAPPER over the pure placement (the String
 // lib's own since the fix branch, ssa.hpp's
-// calculate_blocks_of_phis_scc_condenced -- the condensed twin of
+// calculate_blocks_of_phis_scc_condensed -- the condensed twin of
 // calculate_blocks_of_phis: the Cytron relation itself,
 // every var, any def count, any pred count, zero IR assumptions,
 // N-arity by construction).
@@ -144,7 +144,7 @@ namespace mjz::ssa_ns {
 // returns the transposed, policy-filtered direction the IR consumes.)
 template <version_t version_v, class Rdf = std::span<const uintlen_t>,
           class Rpr = std::span<const uintlen_t>>
-MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
+MJZ_CX_FN gns::traversal_result_t<version_v> calculate_phi_placements(
     const gns::basic_forest_t<version_v, Rdf> &dominance_frontiers,
     const gns::basic_forest_t<version_v, Rpr> &preds_of_block,
     const auto &def_blocks_of_var) noexcept {
@@ -156,7 +156,7 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
   // once into the CSR copy (rows and row order identical by
   // construction -- the swap's output-identity proof vs the local
   // twin it retired).
-  const gns::treversal_result_t<version_v> def_forest =
+  const gns::traversal_result_t<version_v> def_forest =
       gns::make_basic_forest<version_v>(def_blocks_of_var);
   // THE CONDENSED RIDE ( the idfscc ask ) : the DF-graph-condensed
   // twin of the plain family -- the cacon prepass ONCE for the whole
@@ -168,8 +168,8 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
   // loop ) consumes the set -- the emission rows come out IDENTICAL ,
   // the condensed row 's internal order never reaching the output .
   // ( the plain twin stays the String-side oracle : s87 rides both . )
-  const gns::treversal_result_t<version_v> pure =
-      gns::calculate_blocks_of_phis_scc_condenced<version_v>(
+  const gns::traversal_result_t<version_v> pure =
+      gns::calculate_blocks_of_phis_scc_condensed<version_v>(
           dominance_frontiers, def_forest,
           gns::make_edgeless_view_of<version_v>(def_forest));
   auto pure_rows = pure.range();
@@ -195,7 +195,7 @@ MJZ_CX_FN gns::treversal_result_t<version_v> calculate_phi_placements(
   // note: the pure graph_ns function of the same name returns the
   // VAR-major relation; this wrapper returns the transposed,
   // policy-filtered direction the IR consumes.)
-  gns::treversal_result_t<version_v> rows{};
+  gns::traversal_result_t<version_v> rows{};
   rows.nodes_index.assign(nb, 0); // row lengths, then row BEGIN offsets
   std::vector<uintlen_t> count_stamp(nb, ssa_none_v);
   {

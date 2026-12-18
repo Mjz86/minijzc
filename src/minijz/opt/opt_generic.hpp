@@ -145,7 +145,7 @@ MJZ_CX_FN std::vector<char> calculate_reachable_mask(const auto &succs_rows,
   std::vector<char> reach(nb, 0);
   if (!nb || entry >= nb)
     return reach;
-  gns::treversal_result_t<V> forest{};
+  gns::traversal_result_t<V> forest{};
   forest.nodes_index.assign(nb, 0);
   for (uintlen_t b = 0; b < nb; ++b)
     for (const auto &s : succs_rows[b])
