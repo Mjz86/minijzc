@@ -11,7 +11,7 @@
 //   gns::calculate_dominators_from_entry  Lengauer-Tarjan idom
 //   gns::make_dominator_forest_given_dominators
 //   gns::calculate_dominance_frontiers_given_dominators  the DF
-//   gns::calculate_blocks_of_phis_scc_condenced  THE PHI PLACEMENT --
+//   gns::calculate_blocks_of_phis_scc_condensed  THE PHI PLACEMENT --
 //       the condensed twin of ssa.hpp 's plain family ( the idfscc
 //       round 's amortized caller : ONE cacon prepass per df graph ,
 //       a fifo walk over the condensation dag per var row -- the
@@ -161,7 +161,7 @@ inline bool ssa_construct(Fn &fn) {
     for (uint32_t t : s)
       succ_rows[b].push_back(uintlen_t(t));
   }
-  const gns::treversal_result_t<V> fs = gns::make_basic_forest<V>(succ_rows);
+  const gns::traversal_result_t<V> fs = gns::make_basic_forest<V>(succ_rows);
   auto [preds_inv, bij] = fs.make_inv_bij(nb, false);
 
   // -- 2. the dominator facts ( all library )
@@ -197,7 +197,7 @@ inline bool ssa_construct(Fn &fn) {
   // the lox IR has no unpack phis , so the absent seat rides the
   // secondary edgeless view ( the non-owning zero-arc CSR , no
   // allocation ) : the pre-unpack behavior byte-identical .
-  const auto pure = gns::calculate_blocks_of_phis_scc_condenced<V>(
+  const auto pure = gns::calculate_blocks_of_phis_scc_condensed<V>(
       df, def_forest, gns::make_edgeless_view_of<V>(def_forest));
   const auto pure_rows = pure.range();
   const auto pred_rows = preds_inv.range();

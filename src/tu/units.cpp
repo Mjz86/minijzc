@@ -213,7 +213,7 @@ int main() {
       const auto def_forest = gns::make_basic_forest<V>(defs);
       // the REQUIRED third forest : no unpack sites in the lox IR -- the
       // absent seat rides the secondary edgeless view
-      const auto condensed = gns::calculate_blocks_of_phis_scc_condenced<V>(
+      const auto condensed = gns::calculate_blocks_of_phis_scc_condensed<V>(
           df, def_forest, gns::make_edgeless_view_of<V>(def_forest));
       const auto plain = gns::calculate_blocks_of_phis<V>(
           df, def_forest, gns::make_edgeless_view_of<V>(def_forest));

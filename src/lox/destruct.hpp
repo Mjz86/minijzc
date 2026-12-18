@@ -51,7 +51,7 @@ inline bool destruct_ssa(Fn &fn) {
     for (uint32_t t : s)
       succ_rows[b].push_back(uintlen_t(t));
   }
-  const gns::treversal_result_t<V> fs = gns::make_basic_forest<V>(succ_rows);
+  const gns::traversal_result_t<V> fs = gns::make_basic_forest<V>(succ_rows);
   auto [preds_inv, bij] = fs.make_inv_bij(nb, false);
 
   // -- the phis forest ( block-major rows of var ids -- the same rows

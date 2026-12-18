@@ -8,7 +8,7 @@
 //   mjz::graph_ns::calculate_dominators_from_entry              ( LT )
 //   mjz::graph_ns::make_dominator_forest_given_dominators
 //   mjz::graph_ns::calculate_dominance_frontiers_given_dominators ( DF )
-//   mjz::graph_ns::calculate_blocks_of_phis[_scc_condenced]     ( placement )
+//   mjz::graph_ns::calculate_blocks_of_phis[_scc_condensed]     ( placement )
 //   mjz::graph_ns::rename_ssa                                   ( Cytron )
 //   mjz::graph_ns::destroy_ssa / resolve_parallel_copies        ( destruct )
 
