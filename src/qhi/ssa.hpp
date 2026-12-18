@@ -80,11 +80,11 @@ struct SsaTables {
   std::vector<int32_t> event_ins;
 
   // the CFG facts
-  gns::treversal_result_t<V> succs_f{}, preds_f{}, dom_forest_{}, df_{};
+  gns::traversal_result_t<V> succs_f{}, preds_f{}, dom_forest_{}, df_{};
   std::vector<uintlen_t> succ_to_pred{}, idoms_{};
 
   // the placement + the rename
-  gns::treversal_result_t<V> phis_f{};
+  gns::traversal_result_t<V> phis_f{};
   std::vector<PhiRec> recs;
   std::map<std::pair<uint32_t, uint32_t>, uint32_t> read_reach;   // ( block , event ) -> reach
   std::map<std::pair<uint32_t, uint32_t>, uint32_t> phi_operand;  // ( phi , pred edge ) -> src
