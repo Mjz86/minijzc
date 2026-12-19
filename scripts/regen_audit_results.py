@@ -20,7 +20,11 @@ AUD = ROOT / "examples" / "audit"
 BIN = ROOT / "build" / "minijz"
 RESULTS = AUD / "RESULTS.md"
 
-INTRO = """# examples/audit — the register-allocation audit (checkpoint 21, table refreshed at 22)
+INTRO = """# examples/audit — the register-allocation audit (checkpoint 21, refreshed
+at 22; re-refreshed at the 9826c01 vendor round — the table had drifted
+behind the compiler by the prior vendor tip: regenerating against c0d955e
+answers IDENTICALLY, so the child-order flip itself does NOT move these
+numbers, the drift rode the earlier vendor rounds)
 
 Twenty natural programs — series, Horner, bubble sort, matrix multiply,
 FIR filter, checksums, gcd/lcm, fib/tribo, Collatz, trial division,
@@ -159,7 +163,7 @@ def main():
         "deep-recursion pair stay spill-free; the rotation's guard and "
         "latch-edge copies plus the routing phis add pressure at the "
         "loop edges, so the FIR filter (spill-free at checkpoint 21) now "
-        "carries eight slots — the measured price of one fewer control "
+        "carries twelve slots — the measured price of one fewer control "
         "transfer per iteration.\n"
         % (tot["blocks"], tot["vregs"], tot["housed"], tot["spills"],
            tot["rd"], tot["wr"], tot["rd"], tot["wr"]))

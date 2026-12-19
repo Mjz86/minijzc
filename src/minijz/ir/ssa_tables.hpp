@@ -109,8 +109,9 @@ template <version_t version_v> struct ssa_renaming_t {
 // output is visit_order ITSELF, because callers mint fresh ids in it
 // (this compiler's vreg allocation replays it) -- so the order is a
 // CONTRACT, not an accident: roots ascending, children in the derived
-// forest's row order (descending child id, make_forest_given_parents'
-// backward fill).
+// forest's row order (ASCENDING child id, make_forest_given_parents_
+// includes' forward fill -- the String fix @ 9826c01 flipped the rows
+// off the old descending pre-decrement fill).
 //
 // The rest of the driver contract: succs_of_block is the ONE CFG input
 // -- it seeds successor phis in SLOT order with duplicates (both arms
@@ -142,8 +143,9 @@ rename_ssa(uintlen_t var_count, uintlen_t site_count, const Rid &idom_of_block,
   if (!nb)
     return ret;
   // the dominator child rows , derived here ( the SAME construction
-  // every caller 's own dom_tree used : the backward fill of
-  // make_forest_given_parents_inluses over the flat idom array ) --
+  // every caller 's own dom_tree used : the forward fill of
+  // make_forest_given_parents_includes over the flat idom array --
+  // children ascending , the String fix @ 9826c01 order flip ) --
   // handed to the engine as it asks .
   const graph_ns::basic_forest_t<version_v, std::vector<uintlen_t>> dom_forest =
       graph_ns::make_dominator_forest_given_dominators<version_v>(

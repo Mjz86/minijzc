@@ -1,4 +1,8 @@
-# examples/audit — the register-allocation audit (checkpoint 21, table refreshed at 22)
+# examples/audit — the register-allocation audit (checkpoint 21, refreshed
+at 22; re-refreshed at the 9826c01 vendor round — the table had drifted
+behind the compiler by the prior vendor tip: regenerating against c0d955e
+answers IDENTICALLY, so the child-order flip itself does NOT move these
+numbers, the drift rode the earlier vendor rounds)
 
 Twenty natural programs — series, Horner, bubble sort, matrix multiply,
 FIR filter, checksums, gcd/lcm, fib/tribo, Collatz, trial division,
@@ -30,9 +34,9 @@ rotated code. `scripts/regen_audit_results.py` regenerates it.
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                      7     33      32       1        3       2     5
-  totals: 7 blocks | 33 vregs | 32 housed | 1 spill slots | traffic 5 (3 rd + 2 wr) | 0/1 fns spill-free
-  worst: <main> — 1 spills, 5 traffic (3 rd + 2 wr)
+  <main>                      7     33      27       6        6       6     5
+  totals: 7 blocks | 33 vregs | 27 housed | 6 spill slots | traffic 12 (6 rd + 6 wr) | 0/1 fns spill-free
+  worst: <main> — 6 spills, 12 traffic (6 rd + 6 wr)
 ```
 
 input (`aa01_series.in`): `60`
@@ -69,9 +73,9 @@ output: `2769181 549106 55756 2326`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                     13     26      21       5       11       7     5
-  totals: 13 blocks | 26 vregs | 21 housed | 5 spill slots | traffic 18 (11 rd + 7 wr) | 0/1 fns spill-free
-  worst: <main> — 5 spills, 18 traffic (11 rd + 7 wr)
+  <main>                     13     26      14      12       28      13     5
+  totals: 13 blocks | 26 vregs | 14 housed | 12 spill slots | traffic 41 (28 rd + 13 wr) | 0/1 fns spill-free
+  worst: <main> — 12 spills, 41 traffic (28 rd + 13 wr)
 ```
 
 output: `3 23 1 17 7 56`
@@ -81,9 +85,9 @@ output: `3 23 1 17 7 56`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                     31     49      26      23       56      46     5
-  totals: 31 blocks | 49 vregs | 26 housed | 23 spill slots | traffic 102 (56 rd + 46 wr) | 0/1 fns spill-free
-  worst: <main> — 23 spills, 102 traffic (56 rd + 46 wr)
+  <main>                     31     49      17      32       64      64     5
+  totals: 31 blocks | 49 vregs | 17 housed | 32 spill slots | traffic 128 (64 rd + 64 wr) | 0/1 fns spill-free
+  worst: <main> — 32 spills, 128 traffic (64 rd + 64 wr)
 ```
 
 output: `0 4 9 8 24`
@@ -93,9 +97,9 @@ output: `0 4 9 8 24`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                      4     51      28      23       29      23     5
-  totals: 4 blocks | 51 vregs | 28 housed | 23 spill slots | traffic 52 (29 rd + 23 wr) | 0/1 fns spill-free
-  worst: <main> — 23 spills, 52 traffic (29 rd + 23 wr)
+  <main>                      4     51      30      21       27      21     5
+  totals: 4 blocks | 51 vregs | 30 housed | 21 spill slots | traffic 48 (27 rd + 21 wr) | 0/1 fns spill-free
+  worst: <main> — 21 spills, 48 traffic (27 rd + 21 wr)
 ```
 
 input (`aa06_matmul.in`): `0`
@@ -107,9 +111,9 @@ output: `18 141 190`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                      9     27      19       8        9       8     5
-  totals: 9 blocks | 27 vregs | 19 housed | 8 spill slots | traffic 17 (9 rd + 8 wr) | 0/1 fns spill-free
-  worst: <main> — 8 spills, 17 traffic (9 rd + 8 wr)
+  <main>                      9     27      15      12       13      12     5
+  totals: 9 blocks | 27 vregs | 15 housed | 12 spill slots | traffic 25 (13 rd + 12 wr) | 0/1 fns spill-free
+  worst: <main> — 12 spills, 25 traffic (13 rd + 12 wr)
 ```
 
 input (`aa07_fir_filter.in`): `3`
@@ -149,9 +153,9 @@ output: `21 6 24 23562 186648 29088`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                      7     16      12       4        7       7     5
-  totals: 7 blocks | 16 vregs | 12 housed | 4 spill slots | traffic 14 (7 rd + 7 wr) | 0/1 fns spill-free
-  worst: <main> — 4 spills, 14 traffic (7 rd + 7 wr)
+  <main>                      7     16      11       5       10       7     5
+  totals: 7 blocks | 16 vregs | 11 housed | 5 spill slots | traffic 17 (10 rd + 7 wr) | 0/1 fns spill-free
+  worst: <main> — 5 spills, 17 traffic (10 rd + 7 wr)
 ```
 
 input (`aa10_fib_tribo.in`): `20`
@@ -163,9 +167,9 @@ output: `6765 10946 66012 121415 223317`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                     51     74      52      22       36      28     5
-  totals: 51 blocks | 74 vregs | 52 housed | 22 spill slots | traffic 64 (36 rd + 28 wr) | 0/1 fns spill-free
-  worst: <main> — 22 spills, 64 traffic (36 rd + 28 wr)
+  <main>                     51     74      37      37       56      44     5
+  totals: 51 blocks | 74 vregs | 37 housed | 37 spill slots | traffic 100 (56 rd + 44 wr) | 0/1 fns spill-free
+  worst: <main> — 37 spills, 100 traffic (56 rd + 44 wr)
 ```
 
 output: `118 9232 305643`
@@ -189,9 +193,9 @@ output: `1 0 1 2`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                      7     30      27       3        8       4     5
-  totals: 7 blocks | 30 vregs | 27 housed | 3 spill slots | traffic 12 (8 rd + 4 wr) | 0/1 fns spill-free
-  worst: <main> — 3 spills, 12 traffic (8 rd + 4 wr)
+  <main>                      7     30      15      15       18      15     5
+  totals: 7 blocks | 30 vregs | 15 housed | 15 spill slots | traffic 33 (18 rd + 15 wr) | 0/1 fns spill-free
+  worst: <main> — 15 spills, 33 traffic (18 rd + 15 wr)
 ```
 
 input (`aa13_cipher.in`): `6
@@ -203,9 +207,9 @@ output: `8 4 8 2 6 0 1 78`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                     13     24      17       7       14      14     5
-  totals: 13 blocks | 24 vregs | 17 housed | 7 spill slots | traffic 28 (14 rd + 14 wr) | 0/1 fns spill-free
-  worst: <main> — 7 spills, 28 traffic (14 rd + 14 wr)
+  <main>                     13     24      19       5       12       8     5
+  totals: 13 blocks | 24 vregs | 19 housed | 5 spill slots | traffic 20 (12 rd + 8 wr) | 0/1 fns spill-free
+  worst: <main> — 5 spills, 20 traffic (12 rd + 8 wr)
 ```
 
 input (`aa14_ledger.in`): `7
@@ -218,9 +222,9 @@ output: `1116 130 50 3 2`
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
   <main>                      1     10      10       0        0       0     2
-  days_since                 31     23      22       1        1       1     5
-  totals: 32 blocks | 33 vregs | 32 housed | 1 spill slots | traffic 2 (1 rd + 1 wr) | 1/2 fns spill-free
-  worst: days_since — 1 spills, 2 traffic (1 rd + 1 wr)
+  days_since                 31     23      21       2        2       2     5
+  totals: 32 blocks | 33 vregs | 31 housed | 2 spill slots | traffic 4 (2 rd + 2 wr) | 1/2 fns spill-free
+  worst: days_since — 2 spills, 4 traffic (2 rd + 2 wr)
 ```
 
 input (`aa15_calendar.in`): `2026`
@@ -232,9 +236,9 @@ output: `35503 46337 10834 4 29`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                      1     33      31       2        5       2     5
-  totals: 1 blocks | 33 vregs | 31 housed | 2 spill slots | traffic 7 (5 rd + 2 wr) | 0/1 fns spill-free
-  worst: <main> — 2 spills, 7 traffic (5 rd + 2 wr)
+  <main>                      1     33      26       7        8       7     5
+  totals: 1 blocks | 33 vregs | 26 housed | 7 spill slots | traffic 15 (8 rd + 7 wr) | 0/1 fns spill-free
+  worst: <main> — 7 spills, 15 traffic (8 rd + 7 wr)
 ```
 
 input (`aa16_units.in`): `2621`
@@ -246,8 +250,8 @@ output: `2621000 103188 8599 2866 1 8 80`
 
 ```
   fn                    blocks  vregs  housed  spills  reloads  stores  regs
-  <main>                     14     14      14       0        0       0     5
-  totals: 14 blocks | 14 vregs | 14 housed | 0 spill slots | traffic 0 (0 rd + 0 wr) | 1/1 fns spill-free
+  <main>                     14     12      12       0        0       0     4
+  totals: 14 blocks | 12 vregs | 12 housed | 0 spill slots | traffic 0 (0 rd + 0 wr) | 1/1 fns spill-free
 ```
 
 input (`aa17_life_neighbors.in`): `0`
@@ -299,4 +303,4 @@ input (`aa20_recursion_depth.in`): `40`
 output: `820 2460 3340 1640 1010`
 
 
-The twenty together: 227 blocks, 710 vregs, 573 housed in the five callee-saved registers, 137 spill slots, spill traffic 240+184 (`240` reloads + `184` stores). Zero-spill programs: the horner, the checksums, the trial division, the Life census and the deep-recursion pair stay spill-free; the rotation's guard and latch-edge copies plus the routing phis add pressure at the loop edges, so the FIR filter (spill-free at checkpoint 21) now carries eight slots — the measured price of one fewer control transfer per iteration.
+The twenty together: 227 blocks, 708 vregs, 516 housed in the five callee-saved registers, 192 spill slots, spill traffic 305+241 (`305` reloads + `241` stores). Zero-spill programs: the horner, the checksums, the trial division, the Life census and the deep-recursion pair stay spill-free; the rotation's guard and latch-edge copies plus the routing phis add pressure at the loop edges, so the FIR filter (spill-free at checkpoint 21) now carries twelve slots — the measured price of one fewer control transfer per iteration.

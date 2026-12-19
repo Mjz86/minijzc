@@ -1,6 +1,68 @@
-# CONTINUE -- next steps after the broken-face migration round ( the vendor re-synced to String fix @ c0d955e , the copy-rename call sites migrated to gns::make_copy_rename )
+# CONTINUE -- next steps after the order-flip round ( the vendor re-synced to String fix @ 9826c01 , the dominator-forest children now ASCENDING )
 
-## The broken-face migration round ( this round , 2026-12-19 -- the String author 's 2d806e3 ask : " maybe remove the broken one , fix all call sites in minijzc and give the fixed minijzc repo in a 7z " + his 4eb19b6 confirmation : the broken one is in opt , it does not handle its supposedly-supported non-SSA )
+## The order-flip round ( this round , 2026-12-19 -- the String forward-pass review tip 9826c01 re-synced at both seats )
+
+* THE VENDOR : the nested gitignored clone at mjz_lib/ ( + the flat
+  src/mjz_lib/ mirror ) re-synced to the String fix tip 9826c01 ( the
+  forward-pass review round : make_forest_given_parents_includes fills
+  children rows ASCENDING now -- the forward fill -- where the old
+  face pre-decremented into DESCENDING order ; the inclusive-scan bug
+  under the new fill caught + fixed ; compress_nodes keep-none = 0
+  nodes ; the inversion kernel 's junk targets burn an edge id but
+  skip ; the ssa.hpp callback concept 's edge parameter re-named
+  succ_edge -- signature-identical ) .
+* ZERO COMPILE BREAKS ( the hand-check + the full rebuild ) : main 's
+  call sites were already riding the c0d955e faces ( 7b341d0 's
+  gns::make_copy_rename migration , the _includes spelling , the
+  canon face ) -- nothing stale referenced the retired faces , and no
+  consumer pinned a dom-row order that the flip would break ( the
+  unit tests ' walk pins 16j/16k are position-safe : the pinned
+  positions hold under both sibling orders ) .
+* THE ORDER-CONTRACT RE-PIN ( ir/ssa_tables.hpp ) : the visit_order
+  CONTRACT comments named the OLD order source ( " descending child
+  id , make_forest_given_parents ' backward fill " + the typo 'd
+  inluses spelling ) -- re-pinned to the new source : roots
+  ascending , children ASCENDING in the derived forest 's row order
+  ( make_forest_given_parents_includes ' forward fill , the String
+  fix @ 9826c01 flip ) . the walk order is the order-OBSERVABLE
+  output ( the vreg minting replay ) , so the comment is the
+  contract 's own documentation -- the code needed nothing ( the
+  forest derives the order , the walk follows the rows ) .
+* THE VENDORED FUZZ CORPUS rides the archive self-consistent ( the
+  s45a/s56 oracles flipped to ascending with the vendor -- the
+  kernel fuzz 's 59 components answer 0 fails at the full 30000
+  window , 39,789,257 checks ) .
+* THE AUDIT TABLE REFRESH ( examples/audit/RESULTS.md + the regen
+  script 's INTRO/prose ) : the committed table had drifted behind
+  the compiler BY THE PRIOR vendor tip ( c0d955e ) -- proven by
+  building against c0d955e and regenerating : the two tips answer
+  IDENTICALLY , so the child-order flip does NOT move these numbers
+  ( the emitted C artifacts for general/showcase are byte-identical
+  too ) -- the drift rode the earlier rounds ' allocation moves
+  ( the copy-rename migration era ) . the table now carries the
+  compiler 's real numbers ( 227 blocks / 708 vregs / 516 housed /
+  192 spill slots , traffic 305 rd + 241 wr -- housed 573 -> 516 vs
+  the stale table , the allocation-quality drop that rode those
+  rounds , outputs unchanged ) with the one-line provenance note in
+  the intro .
+* GATES ( all against the vendored 9826c01 ) : units 6497/0 ,
+  selftest 208/0 , demo 206/0 , --fuzz=200 0 , --fuzz=200
+  --fuzz-cfg=random 0 , --fuzz-kernels=30000 ( 59 components ,
+  39,789,257 checks , 0 fails -- the FULL window , no shortening
+  needed , 1.1s wall ) , the vendored-copy AES battery ( seed 42 x
+  3000 iterations = 54,028 checks , 0 fails ) , the strong native
+  gate --fuzz=100 --fuzz-from=601 --fuzz-native=100
+  --fuzz-cfg=random 0 failures , the stress battery ALL PASS . ( the
+  build : the box 's cmake is gone again -- the README 's own
+  g++ routes , the 11-TU multi build + the header-only units TU . )
+* STILL OPEN : the allocation-quality drop the refreshed table now
+  documents ( 573 -> 516 housed ) is the copy-rename migration era
+  's honest cost -- a coalescing/regalloc-quality follow-up , not a
+  correctness one ( every differential gate is green ) .
+
+# the prior round 's record ( for the archive ) -- the broken-face migration round ( the vendor @ c0d955e )
+
+## The broken-face migration round ( 2026-12-19 -- the String author 's 2d806e3 ask : " maybe remove the broken one , fix all call sites in minijzc and give the fixed minijzc repo in a 7z " + his 4eb19b6 confirmation : the broken one is in opt , it does not handle its supposedly-supported non-SSA )
 
 * THE VENDOR : the nested gitignored clone at mjz_lib/ re-synced to
   the String fix tip c0d955e ( the fix tip that retired opt/ren.hpp 's
