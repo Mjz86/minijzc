@@ -1,4 +1,46 @@
-# CONTINUE -- next steps after the fix-tip realign round ( the vendored lib re-synced to String fix @ f9ce4fe , the consumer call sites riding the Dec-17 collect 's new faces )
+# CONTINUE -- next steps after the broken-face migration round ( the vendor re-synced to String fix @ c0d955e , the copy-rename call sites migrated to gns::make_copy_rename )
+
+## The broken-face migration round ( this round , 2026-12-19 -- the String author 's 2d806e3 ask : " maybe remove the broken one , fix all call sites in minijzc and give the fixed minijzc repo in a 7z " + his 4eb19b6 confirmation : the broken one is in opt , it does not handle its supposedly-supported non-SSA )
+
+* THE VENDOR : the nested gitignored clone at mjz_lib/ re-synced to
+  the String fix tip c0d955e ( the fix tip that retired opt/ren.hpp 's
+  build_copy_rename + resolve_capped -- the version-conflating face ,
+  the one the s94 value-table fuzz pinned as the dishonest rename ;
+  the sole rename face is graph/ssa.hpp 's make_copy_rename ) .
+* THE CALL-SITE MIGRATION ( main ) :
+  - opt/scalar/copyprop.hpp : the copy-prop pass now rides
+    gns::make_copy_rename -- the version-honest capture-time tops ( the
+    -1 kill keeps the original name , the crossed-cycle knot resolves
+    structurally inside the kernel : the seed-7406 hang class is gone
+    by construction , the walk is bounded + path-compressed ) ; the
+    drop check keys on top[dst] ( != -1 && != dst ) instead of the old
+    none_v map entry .
+  - apps/fuzz_kernels.hpp fz_ren : the value-table oracle now ( the
+    capture-time anchoring by construction -- junk sources kill ,
+    junk dests skip ) ; 165864 checks 0 fails at the 30000-seed
+    window .
+  - tests/unit_tests.cpp 17h : re-pinned to the new contract ( chains
+    collapse , the swap answers b for both sides , the crossed
+    3-cycle answers per-capture [1,2,1] , kills answer -1 and
+    PROPAGATE , junk dests skip , the redefinition-honesty shape
+    [1,2,2] where the old face rewired to [2,2,2] ) .
+  - ir/ssa_generic.hpp : the canon-prepass comment re-seated ( the
+    String-side cacon -> canon typo rename rode the vendor ; zero
+    minijzc call sites referenced the renamed faces ) .
+* THE SIBLING BRANCHES : zero code changes needed ( no old-face call
+  sites on lox or qhi ) -- the shared vendor re-sync carries the fix ;
+  gates re-run per branch : lox units 46/0 + corpus 10/0 + the REPL
+  smoke + the book 's exit codes 65/70 ; qhi --test 57/0 + --ltest
+  127/0 + --fuzz 2958/0 + --lfuzz 4370/0 .
+* GATES ( all against the vendored c0d955e ) : units 6497/0 ,
+  selftest 208/0 , demo 206/0 , --fuzz=200 0 , --fuzz=200
+  --fuzz-cfg=random 0 , --fuzz-kernels=30000 ( 59 components , 0
+  fails ) , the vendored-copy AES battery ( 1000 iterations , 18028
+  checks , 0 fails ) .
+* the delivery : the whole repo ( incl .git + the vendored clone ) as
+  the 7z in the String delivery dir .
+
+# the prior round 's record ( for the archive ) after the fix-tip realign round ( the vendored lib re-synced to String fix @ f9ce4fe , the consumer call sites riding the Dec-17 collect 's new faces )
 
 ## The fix-tip realign round ( this round , 2026-12-17 -- the author 's " realign minijzc with the latest fix br " )
 
