@@ -2184,24 +2184,46 @@ UT(saw_rot_header, "rotate: the header ends in Br, not the test");
        "inv: outside-but-not-dominating defs refuse the hoist");
   }
 
-  // 17h. ren_ns: the copy-rename builder + the crossed-pair guard
+  // 17h. the copy-rename tops: gns::make_copy_rename (the sole face --
+  // the old opt_ns::build_copy_rename + resolve_capped retired with
+  // opt/ren.hpp ; the version-honest capture-time anchoring)
   {
-    // chain: d1 <- s0, d2 <- d1: both resolve to s0 in one hop
-    auto ren = opt_ns::build_copy_rename(
+    using gns::make_copy_rename;
+    // chain: d1 <- s0, d2 <- d1: both resolve to s0 (chains collapse)
+    auto top = make_copy_rename(
         3, std::vector<std::pair<uintlen_t, uintlen_t>>{{1, 0}, {2, 1}});
-    UT(ren[1] == 0 && ren[2] == 0,
-       "ren: chains die in one hop (transitive resolve at record time)");
-    // crossed pair: d1 <- d0 then d0 <- d1 -- the closing copy must NOT
-    // be recorded (a self-loop entry would never resolve; seed 7406)
-    auto ren2 = opt_ns::build_copy_rename(
-        2, std::vector<std::pair<uintlen_t, uintlen_t>>{{1, 0}, {0, 1}});
-    UT(ren2[1] == 0 && ren2[0] == none_v,
-       "ren: the crossed closing copy stays unrecorded");
-    UT(opt_ns::resolve_capped(ren2, none_v) == none_v,
-       "ren: the capped resolve passes none through");
-    UT(opt_ns::resolve_capped(ren2, 0) == 0 &&
-           opt_ns::resolve_capped(ren2, 1) == 0,
-       "ren: d0 keeps its name (unpropagated), d1 renames to d0");
+    UT(top[1] == 0 && top[2] == 0,
+       "ren: chains collapse fully to the original value");
+    // swap: a <- b then b <- a -- each side keeps its own value at
+    // capture time (b copies a's CURRENT value, which is b's original)
+    auto top2 = make_copy_rename(
+        2, std::vector<std::pair<uintlen_t, uintlen_t>>{{0, 1}, {1, 0}});
+    UT(top2[0] == 1 && top2[1] == 1,
+       "ren: the swap answers b for both (the capture precedes the swap)");
+    // crossed 3-cycle: 0 <- 1, 1 <- 2, 2 <- 0 -- the capture-time
+    // anchoring resolves the knot (the old hang class, seed 7406, is
+    // structurally impossible: the walk is bounded + path-compressed)
+    auto top3 = make_copy_rename(
+        3, std::vector<std::pair<uintlen_t, uintlen_t>>{{0, 1}, {1, 2}, {2, 0}});
+    UT(top3[0] == 1 && top3[1] == 2 && top3[2] == 1,
+       "ren: the crossed cycle answers per-capture (no self-loop knot)");
+    // kill: a junk source means a kill -- the dest answers -1 (the
+    // -1 clamp), and the kill PROPAGATES through a following copy
+    auto top4 = make_copy_rename(
+        3, std::vector<std::pair<uintlen_t, uintlen_t>>{{0, 99}, {2, 0}});
+    UT(top4[0] == uintlen_t(-1) && top4[2] == uintlen_t(-1),
+       "ren: a junk source kills (the dest answers -1, the kill propagates)");
+    // junk dest: skipped (names no var)
+    auto top5 = make_copy_rename(
+        3, std::vector<std::pair<uintlen_t, uintlen_t>>{{99, 0}});
+    UT(top5[0] == 0 && top5[1] == 1 && top5[2] == 2,
+       "ren: a junk dest skips (the untouched identity stands)");
+    // redefinition honesty: a <- b, b <- c, d <- b -- a answers b (the
+    // capture anchored BEFORE b's redefinition), the old face rewired a to c
+    auto top6 = make_copy_rename(
+        3, std::vector<std::pair<uintlen_t, uintlen_t>>{{0, 1}, {1, 2}, {2, 1}});
+    UT(top6[0] == 1 && top6[1] == 2 && top6[2] == 2,
+       "ren: per-capture honesty (a answers b, not the redefined c)");
   }
 
   // 17i. the trivial-phi pick (N-ary) -- the String lib's kernel since

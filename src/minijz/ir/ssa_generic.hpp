@@ -159,7 +159,7 @@ MJZ_CX_FN gns::traversal_result_t<version_v> calculate_phi_placements(
   const gns::traversal_result_t<version_v> def_forest =
       gns::make_basic_forest<version_v>(def_blocks_of_var);
   // THE CONDENSED RIDE ( the idfscc ask ) : the DF-graph-condensed
-  // twin of the plain family -- the cacon prepass ONCE for the whole
+  // twin of the plain family -- the canon prepass ONCE for the whole
   // df graph ( the amortized caller the idfscc verdict named : ONE
   // prepass , MANY rows -- a compiler placing for every var ) , the
   // per-row fifo walk over the condensation dag . the rows answer the

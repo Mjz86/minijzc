@@ -1822,7 +1822,8 @@ static void fz_inv(std::mt19937_64 &rng, KzRec &R) {
 }
 
 // ---------------------------------------------------------------------------
-// 16. opt.ren: the copy-rename builder vs its reference (+ no self-loops)
+// 16. the copy-rename tops vs the value-table reference (the sole face:
+//     gns::make_copy_rename -- the old opt_ns pair retired with opt/ren.hpp)
 // ---------------------------------------------------------------------------
 static void fz_ren(std::mt19937_64 &rng, KzRec &R) {
   const ulen nv = 1 + kz_pick(rng, 8);
@@ -1834,33 +1835,25 @@ static void fz_ren(std::mt19937_64 &rng, KzRec &R) {
       s = d; // a self pair: a no-op either way
     pairs.push_back({d, s});
   }
-  auto ren = opt_ns::build_copy_rename(nv, pairs);
-  std::vector<ulen> want(nv, opt_ns::none_v);
-  auto resolve = [&](ulen v) {
-    ulen steps = 0;
-    while (v != opt_ns::none_v && v < nv && want[v] != opt_ns::none_v) {
-      v = want[v];
-      if (++steps > nv)
-        break;
-    }
-    return v;
-  };
+  // the value-table oracle: val[v] = the original var whose value v holds
+  // (or the kill, -1). every pair mints the dest's next value as the
+  // source's CURRENT value -- the capture-time anchoring by construction
+  // (the old build_copy_rename + resolve_capped retired with opt/ren.hpp ;
+  // gns::make_copy_rename is the sole rename face).
+  std::vector<ulen> val(nv);
+  for (ulen v = 0; v < nv; ++v)
+    val[v] = v;
   for (const auto &pr : pairs) {
     const ulen d = pr.first, s = pr.second;
-    if (d >= nv || s >= nv)
+    if (d >= nv)
       continue;
-    const ulen r = resolve(s);
-    if (r != d)
-      want[d] = r; // r == d: the crossed closing pair stays unrecorded
+    val[d] = s < nv ? val[s] : ulen(-1);
   }
-  R.ok(ren == want, "ren: the rename map matches the reference");
-  for (ulen v = 0; v < nv; ++v) {
-    R.ok(ren[v] != v, "ren: no self-loop entries");
-    R.ok(opt_ns::resolve_capped(ren, v) == resolve(v),
-         "ren: the capped resolve agrees");
-  }
-  R.ok(opt_ns::resolve_capped(ren, opt_ns::none_v) == opt_ns::none_v,
-       "ren: none passes through the capped resolve");
+  auto top = gns::make_copy_rename(nv, pairs);
+  R.ok(top == val, "ren: the rename tops match the value-table reference");
+  for (ulen v = 0; v < nv; ++v)
+    R.ok(top[v] == v || top[v] == ulen(-1) || (top[v] < nv && top[v] != v),
+         "ren: every entry is a var id, the identity, or the kill");
 }
 
 // ---------------------------------------------------------------------------
