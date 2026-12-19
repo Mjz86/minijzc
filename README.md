@@ -39,7 +39,7 @@ gitignored clone -- see the build note below):
 | dominators | `calculate_dominators_from_entry` (Lengauer-Tarjan) |
 | the dominator tree | `make_dominator_forest_given_dominators` |
 | dominance frontiers | `calculate_dominance_frontiers_given_dominators` |
-| **phi placement** | `calculate_blocks_of_phis_scc_condenced` -- the *condensed* twin (the idfscc round's amortized caller: ONE cacon prepass per df graph, a fifo walk over the condensation dag per var row -- a compiler IS the many-rows caller) |
+| **phi placement** | `calculate_blocks_of_phis_scc_condensed` -- the *condensed* twin (the idfscc round's amortized caller: ONE canon prepass per df graph, a fifo walk over the condensation dag per var row -- a compiler IS the many-rows caller) |
 | **rename** | `rename_ssa` -- the Cytron dominator-tree walk, the callback engine; this tree is one adapter over it (the ssa_tables discipline: the walk exists ONCE, the tables are the adapter) |
 | **destruct** | `destroy_ssa` -- the parallel-copy resolution per edge (`resolve_parallel_copies`, the cycle-breaking temps) + the critical-edge splits |
 

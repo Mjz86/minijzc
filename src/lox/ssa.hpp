@@ -13,7 +13,7 @@
 //   gns::calculate_dominance_frontiers_given_dominators  the DF
 //   gns::calculate_blocks_of_phis_scc_condensed  THE PHI PLACEMENT --
 //       the condensed twin of ssa.hpp 's plain family ( the idfscc
-//       round 's amortized caller : ONE cacon prepass per df graph ,
+//       round 's amortized caller : ONE canon prepass per df graph ,
 //       a fifo walk over the condensation dag per var row -- the
 //       compiler IS the many-rows caller the verdict named )
 //   gns::rename_ssa                     the Cytron dominator-tree walk
