@@ -1,4 +1,42 @@
-# CONTINUE -- next steps after the order-flip round ( the vendor re-synced to String fix @ 9826c01 , the dominator-forest children now ASCENDING )
+# CONTINUE -- next steps after the version_v-default round ( the vendor re-synced to String fix @ 4094f24 , every defaultable version_v seat carries = version_t{} )
+
+## The version_v-default round ( this round , 2026-12-19 -- the String fix tip 4094f24 re-synced at both seats )
+
+* THE VENDOR : the nested gitignored clone at mjz_lib/ ( + the flat
+  src/mjz_lib/ mirror ) re-synced to the String fix tip 4094f24 ( the
+  version_v-default round : the author 's e906867 + a700ac9 asks ,
+  " try to reduce the complaints in UX , especially the opt header " --
+  `= version_t{}` landed on 266 of the 317 non-defaulted version_v
+  seats across 53 headers , 120 root + 146 opt ) . the seats
+  classified mechanically before the mutation ( function templates ,
+  single-param class templates , 1-param aliases ; the trailing-rule /
+  concept / member-restatement seats honestly skipped ; the fwd-decl +
+  definition pairs defaulted exactly once ) ; the graph trees at all
+  three seats byte-synced .
+* ZERO CONSUMER CHANGES : the compiler 's call sites ride explicit
+  version args or deduction -- the defaults change nothing for them ;
+  the one ambiguity the sweep could have introduced ( opt/apply.hpp 's
+  versioned twin vs its unversioned abbreviated twin ) was caught at
+  the first aggregate build on the String side and REVERTED there --
+  the vendored copy carries the by-design non-defaulted twin , and
+  every minijzc TU compiled clean on the first rebuild .
+* GATES ( all against the vendored 4094f24 , the box 's g++ routes --
+  cmake is gone again -- the 11-TU multi build + the header-only units
+  TU ) : units 6497/0 + selftest 208/0 + demo 206/0 + --fuzz=200 0 +
+  --fuzz=200 --fuzz-cfg=random 0 + --fuzz-kernels=30000 ( 59
+  components , 39,789,258 checks , 0 fails ) + the strong native gate
+  --fuzz=100 --fuzz-from=601 --fuzz-native=100 --fuzz-cfg=random 0
+  failures + the vendored-copy AES battery ( seed 42 x 3000 = 54,028
+  checks , 0 fails ) + the stress battery ALL PASS .
+* THE UX RE-RATE ( the ask 's second half ) : the String side 's 17th
+  ux program ( the plain-call probe , 13 families , zero version
+  spellings , 15/15 ) + the per-family re-rating live in the vendored
+  copy at src/mjz_lib/graph/test/test_users/ux/ ( the report :
+  reports/version_v_defaults_round.md ) -- the version_v dimension
+  drops from every-agent #1 pain to free at 266/317 seats .
+
+# the prior round 's record ( for the archive ) -- the order-flip round ( the vendor @ 9826c01 )
+
 
 ## The order-flip round ( this round , 2026-12-19 -- the String forward-pass review tip 9826c01 re-synced at both seats )
 
