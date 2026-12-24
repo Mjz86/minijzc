@@ -1,4 +1,32 @@
-# CONTINUE -- next steps after the version_v-default round ( the vendor re-synced to String fix @ 4094f24 , every defaultable version_v seat carries = version_t{} )
+# CONTINUE -- next steps after the rating-round vendor re-sync ( the vendor re-synced to String fix @ 3156775 , the ssa-fix + the cmd.py protocol rounds )
+
+## The rating-round vendor re-sync ( this round , 2026-12-25 -- the String fix tip 3156775 re-synced )
+
+* THE VENDOR : the nested clone at mjz_lib/ re-synced to the String fix
+  tip 3156775 ( the 24th String session -- the rating ask ( main 6/10 ,
+  cmd.py 9/10 , the fix-vs-main shape ) + the author 's 02187c0 / 62a49c4
+  " ssa fix " ( graph/ssa.hpp DROPS the opt include -- the umbrella goes
+  OPT-FREE , main 's own tip-break healed by the same drop ; the two
+  consumers that fed on the old transitive pull -- the s101 fuzz section
+  + the minijz compiler -- carry their OWN true-relative includes now )
+  + THE cmd.py protocol rounds ( the generalization : REPO_NAME rides the
+  directory -- cmd.py serves minijzc directly , the auto-archives answer
+  minijzc_main_<sha>_backup.zip ; THE UNION DELIVERY : the one 7z/zip
+  over the sibling repos ' newest backups ; the short flags + the TUI +
+  the JSON log header + the todo/task/notes/bg seats + the
+  cmd.context.json / cmd.session.context.json stores ) .
+* ZERO CONSUMER CHANGES : the C++ deltas between the last vendor
+  ( 4094f24-era content ) and this one ride the String side 's own
+  commits -- the ssa.hpp include drop is invisible to minijzc ( the
+  bridges pull alllib_import directly , never ssa.hpp ) , and the
+  linear-analysis consumers that needed the fix live on the String side
+  .
+* GATES ( this box , g++ 14.2 routes , the built binary + the units TU )
+  : the single-TU build ( g++ -std=c++2a -O0 main.cpp ) clean ;
+  units 6497/0 ; --selftest 208/0 ( the demos + the fuzz window ) .
+* THE DELIVERY : this box has NO push credentials -- the branch commit
+  + the vendor ride minijzc_main_<sha>_backup.zip in download/ ( the
+  author pushes ; the content-diff check then fast-forwards ) .
 
 ## The version_v-default round ( this round , 2026-12-19 -- the String fix tip 4094f24 re-synced at both seats )
 
